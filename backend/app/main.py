@@ -1,0 +1,116 @@
+import json
+import logging
+import re
+from contextlib import asynccontextmanager
+from http import HTTPStatus
+from uuid import uuid4
+
+from fastapi import FastAPI, Request
+from fastapi.exceptions import RequestValidationError
+from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import JSONResponse
+from starlette.exceptions import HTTPException
+
+from app.api.routes.health import router
+from app.core.config import Settings
+from app.db.session import create_engine
+
+logger = logging.getLogger("twiggy")
+
+
+def error(request, status, code, message, headers=None):
+    return JSONResponse(
+        {
+            "error": {"code": code, "message": message},
+            "request_id": request.state.request_id,
+        },
+        status_code=status,
+        headers=headers,
+    )
+
+
+@asynccontextmanager
+async def lifespan(app: FastAPI):
+    settings = app.state.settings
+    logger.setLevel(settings.log_level)
+    if not logger.handlers:
+        logger.addHandler(logging.StreamHandler())
+        logger.propagate = False
+    engine = create_engine(settings.database_url) if settings.database_url else None
+    app.state.engine = engine
+    try:
+        yield
+    finally:
+        if engine is not None:
+            await engine.dispose()
+
+
+def create_app(settings: Settings | None = None) -> FastAPI:
+    settings = settings or Settings()
+    api = FastAPI(
+        title=settings.app_name,
+        version=settings.app_version,
+        description="Twiggy Genie service diagnostics",
+        lifespan=lifespan,
+    )
+    api.state.settings = settings
+    api.include_router(router)
+
+    @api.exception_handler(HTTPException)
+    async def http_error(request: Request, exc: HTTPException):
+        phrase = (
+            HTTPStatus(exc.status_code).phrase
+            if exc.status_code in HTTPStatus
+            else "Request failed"
+        )
+        return error(request, exc.status_code, "HTTP_ERROR", phrase, exc.headers)
+
+    @api.exception_handler(RequestValidationError)
+    async def validation(request: Request, exc: RequestValidationError):
+        return error(request, 422, "VALIDATION_ERROR", "Invalid request")
+
+    @api.middleware("http")
+    async def diagnostics(request: Request, call_next):
+        incoming = request.headers.get("x-request-id", "")
+        rid = (
+            incoming if re.fullmatch(r"[A-Za-z0-9._-]{1,64}", incoming) else uuid4().hex
+        )
+        request.state.request_id = rid
+        try:
+            response = await call_next(request)
+        except Exception:
+            if request.url.path == "/mcp" or request.url.path.startswith("/mcp/"):
+                raise
+            response = error(request, 500, "INTERNAL_ERROR", "Internal server error")
+        response.headers["X-Request-ID"] = rid
+        logger.log(
+            logging.ERROR if response.status_code >= 500 else logging.INFO,
+            json.dumps(
+                {
+                    "event": "request",
+                    "request_id": rid,
+                    "method": request.method,
+                    "status": response.status_code,
+                    "route": getattr(request.scope.get("route"), "path", None),
+                }
+            ),
+        )
+        return response
+
+    api.add_middleware(
+        CORSMiddleware,
+        allow_origins=settings.origins,
+        allow_methods=["GET"],
+        allow_headers=["X-Request-ID"],
+        expose_headers=["X-Request-ID"],
+    )
+    return api
+
+
+app = create_app()
+
+if __name__ == "__main__":
+    import uvicorn
+
+    config = app.state.settings
+    uvicorn.run(app, host=config.host, port=config.port, access_log=False)

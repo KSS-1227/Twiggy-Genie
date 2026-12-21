@@ -1,0 +1,57 @@
+from typing import Literal, Self
+
+from pydantic import AnyHttpUrl, Field, SecretStr, model_validator
+from pydantic_settings import BaseSettings, SettingsConfigDict
+
+
+class Settings(BaseSettings):
+    model_config = SettingsConfigDict(
+        env_file=".env", env_ignore_empty=True, hide_input_in_errors=True
+    )
+    app_name: str = "twiggy-genie"
+    app_env: Literal["development", "test", "production"] = "development"
+    app_version: str = "0.1.0"
+    debug: bool = False
+    log_level: Literal["DEBUG", "INFO", "WARNING", "ERROR", "CRITICAL"] = "INFO"
+    host: str = "127.0.0.1"
+    port: int = Field(8000, ge=1, le=65535)
+    database_url: SecretStr | None = None
+    migration_database_url: SecretStr | None = None
+    frontend_url: AnyHttpUrl = AnyHttpUrl("http://localhost:3000")
+    cors_origins: list[AnyHttpUrl] | None = None
+    supabase_url: SecretStr | None = None
+    supabase_publishable_key: SecretStr | None = None
+    supabase_secret_key: SecretStr | None = None
+    eval_token_secret: SecretStr | None = None
+    llm_provider: str | None = None
+    llm_model: str | None = None
+    gemini_api_key: SecretStr | None = None
+    groq_api_key: SecretStr | None = None
+    mcp_server_url: SecretStr | None = None
+
+    @property
+    def origins(self) -> list[str]:
+        urls = [self.frontend_url] if self.cors_origins is None else self.cors_origins
+        return [str(url).rstrip("/") for url in urls]
+
+    @model_validator(mode="after")
+    def check_environment(self) -> Self:
+        for url in [self.frontend_url, *(self.cors_origins or [])]:
+            if (
+                url.username
+                or url.password
+                or url.query
+                or url.fragment
+                or url.path != "/"
+                or "*" in url.host
+            ):
+                raise ValueError("Expected a bare HTTP origin")
+        if self.app_env == "production" and (
+            self.debug
+            or not self.database_url
+            or any(not o.startswith("https://") for o in self.origins)
+        ):
+            raise ValueError(
+                "Production requires a database, debug off and HTTPS origins"
+            )
+        return self

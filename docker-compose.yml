@@ -1,0 +1,25 @@
+services:
+  backend:
+    build: ./backend
+    env_file:
+      - path: ./backend/.env
+        required: false
+        format: raw
+    environment:
+      HOST: 0.0.0.0
+      PORT: 8000
+    ports:
+      - "127.0.0.1:8000:8000"
+  db:
+    image: postgres:17-alpine
+    profiles: [local-db]
+    environment:
+      POSTGRES_DB: twiggy
+      POSTGRES_USER: twiggy
+      POSTGRES_PASSWORD: ${LOCAL_POSTGRES_PASSWORD:-}
+    ports:
+      - "127.0.0.1:5432:5432"
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+volumes:
+  pgdata:
