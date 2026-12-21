@@ -16,6 +16,7 @@ class Settings(BaseSettings):
     host: str = "127.0.0.1"
     port: int = Field(8000, ge=1, le=65535)
     delivery_speed_kmph: float = Field(24, ge=1, le=150)
+    cart_quantity_limit: int = Field(20, ge=1, le=1000)
     city_references: dict[
         str,
         tuple[

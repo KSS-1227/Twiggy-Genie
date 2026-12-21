@@ -1,6 +1,6 @@
 from dataclasses import dataclass
 
-from sqlalchemy import and_, func, or_, select
+from sqlalchemy import and_, case, func, or_, select
 
 from app.core.money import to_paise
 from app.core.normalization import canonical_allergens, key
@@ -41,7 +41,7 @@ class FoodPolicy:
             allergens.append("egg")
         return cls(frozenset(allowed), jain, tuple(allergens))
 
-    def eligible(self):
+    def checks(self):
         # Use this same predicate for a cart lookup by dish ID. NULL never passes.
         # Reject noncanonical catalogue labels rather than letting an unnormalized
         # value bypass the array overlap check.
@@ -78,23 +78,36 @@ class FoodPolicy:
             .correlate(Dish)
             .exists()
         )
-        checks = [
-            Dish.available,
-            Dish.diet.in_(sorted(self.categories)),
-            Dish.allergens.is_not(None),
-            ~ambiguous,
-            ~and_(Dish.diet == "veg", Dish.allergens.overlap(["egg"])),
-            ~and_(Dish.diet == "egg", ~Dish.allergens.overlap(["egg"])),
-            ~and_(
-                Dish.diet.in_(["veg", "egg"]),
-                Dish.allergens.overlap(["fish", "shellfish", "meat"]),
-            ),
-        ]
+        yield "DISH_UNAVAILABLE", Dish.available
+        yield "DIET_CONFLICT", Dish.diet.in_(sorted(self.categories))
         if self.require_jain:
-            checks.append(Dish.jain.is_(True))
+            yield "DIET_CONFLICT", Dish.jain.is_(True)
+        yield (
+            "ALLERGEN_DATA_UNKNOWN",
+            and_(
+                Dish.allergens.is_not(None),
+                ~ambiguous,
+                ~and_(Dish.diet == "egg", ~Dish.allergens.overlap(["egg"])),
+            ),
+        )
+        yield (
+            "DIET_CONFLICT",
+            and_(
+                ~and_(Dish.diet == "veg", Dish.allergens.overlap(["egg"])),
+                ~and_(
+                    Dish.diet.in_(["veg", "egg"]),
+                    Dish.allergens.overlap(["fish", "shellfish", "meat"]),
+                ),
+            ),
+        )
         if self.excluded:
-            checks.append(~Dish.allergens.overlap(list(self.excluded)))
-        return and_(*checks)
+            yield "ALLERGEN_CONFLICT", ~Dish.allergens.overlap(list(self.excluded))
+
+    def eligible(self):
+        return and_(*(valid for _, valid in self.checks()))
+
+    def violation(self):
+        return case(*((valid.is_not(True), code) for code, valid in self.checks()))
 
 
 @dataclass(frozen=True)

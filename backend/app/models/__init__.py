@@ -158,6 +158,11 @@ class Dish(Catalogue):
 
 class Cart(Mutable):
     __tablename__ = "carts"
+    budget_paise: Mapped[int | None] = amount("budget_paise")
+    max_eta_minutes: Mapped[int | None] = col(
+        sa.CheckConstraint("max_eta_minutes BETWEEN 1 AND 1440")
+    )
+    deliver_by: Mapped[datetime | None] = timestamp()
     user_id: Mapped[UUID] = ref("users")
     restaurant_id: Mapped[UUID | None] = ref("restaurants")
     status: Mapped[str] = col(
@@ -175,6 +180,14 @@ class Cart(Mutable):
             postgresql_where=sa.text("status='active'"),
         ),
     )
+
+
+class CartRequest(Entity):
+    __tablename__ = "cart_requests"
+    user_id: Mapped[UUID] = ref("users")
+    key_digest: Mapped[bytes]
+    payload_digest: Mapped[bytes]
+    __table_args__ = (sa.UniqueConstraint("user_id", "key_digest"),)
 
 
 class CartItem(Mutable):

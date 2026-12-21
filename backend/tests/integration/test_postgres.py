@@ -48,7 +48,8 @@ async def test_migrated_private_schema(db):
         ).all()
     )
     assert tables == {t.name for t in Base.metadata.tables.values()}
-    assert len(tables) == 14
+    assert len(tables) == 15
+    assert "cart_requests" in tables
     assert not await db.scalar(
         sa.text("SELECT has_schema_privilege('public','twiggy','usage')")
     )

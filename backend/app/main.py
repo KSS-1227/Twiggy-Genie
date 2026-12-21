@@ -3,27 +3,33 @@ import logging
 import re
 from collections import deque
 from contextlib import asynccontextmanager
+from decimal import Decimal
 from http import HTTPStatus
 from uuid import uuid4
 
 from fastapi import FastAPI, Request
+from fastapi.encoders import jsonable_encoder
 from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 from starlette.exceptions import HTTPException
 
-from app.api.routes import account, auth, catalogue
+from app.api.routes import account, auth, cart, catalogue
 from app.api.routes.health import router
 from app.core.config import Settings
 from app.db.session import create_engine
+from app.services.cart_rules import MESSAGES, CartError
 
 logger = logging.getLogger("twiggy")
 
 
-def error(request, status, code, message, headers=None):
+def error(request, status, code, message, headers=None, details=None):
+    payload = {"code": code, "message": message}
+    if details:
+        payload["details"] = jsonable_encoder(details, custom_encoder={Decimal: str})
     return JSONResponse(
         {
-            "error": {"code": code, "message": message},
+            "error": payload,
             "request_id": request.state.request_id,
         },
         status_code=status,
@@ -61,6 +67,13 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     api.include_router(auth.router)
     api.include_router(account.router)
     api.include_router(catalogue.router)
+    api.include_router(cart.router)
+
+    @api.exception_handler(CartError)
+    async def cart_error(request: Request, exc: CartError):
+        return error(
+            request, exc.status, exc.code, MESSAGES[exc.code], details=exc.details
+        )
 
     @api.exception_handler(HTTPException)
     async def http_error(request: Request, exc: HTTPException):
@@ -73,6 +86,16 @@ def create_app(settings: Settings | None = None) -> FastAPI:
 
     @api.exception_handler(RequestValidationError)
     async def validation(request: Request, exc: RequestValidationError):
+        if request.url.path.startswith("/api/cart/") and any(
+            e["loc"] == ("body", "quantity") for e in exc.errors()
+        ):
+            return error(
+                request,
+                422,
+                "INVALID_QUANTITY",
+                MESSAGES["INVALID_QUANTITY"],
+                details={"max_quantity": settings.cart_quantity_limit},
+            )
         return error(request, 422, "VALIDATION_ERROR", "Invalid request")
 
     @api.middleware("http")
@@ -97,6 +120,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                 "/api/addresses",
                 "/api/restaurants",
                 "/api/dishes",
+                "/api/cart",
             )
         ):
             response.headers["Cache-Control"] = "no-store"
@@ -118,7 +142,12 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         CORSMiddleware,
         allow_origins=settings.origins,
         allow_methods=["GET", "POST", "PATCH", "DELETE"],
-        allow_headers=["X-Request-ID", "Authorization", "Content-Type"],
+        allow_headers=[
+            "X-Request-ID",
+            "Authorization",
+            "Content-Type",
+            "Idempotency-Key",
+        ],
         expose_headers=["X-Request-ID"],
     )
     return api
