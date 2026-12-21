@@ -1,0 +1,4 @@
+[
+  {"source":"SYNTHETIC","restaurant_external_id":"r-01","external_id":"001","name":"Jeera Rice","category":"Rice","price_inr":"₹ 99.50","diet":"Vegetarian","jain":true,"allergens":[],"prep_minutes":15,"available":true},
+  {"source":"SYNTHETIC","restaurant_external_id":"R-01","external_id":"002","name":"Special Thali","category":"Meals","price_inr":149,"prep_minutes":30,"available":true}
+]

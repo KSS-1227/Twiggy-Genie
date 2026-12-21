@@ -1,0 +1,3 @@
+source,restaurant_external_id,external_id,name,category,price_inr,diet,jain,allergens,prep_minutes,available
+SYNTHETIC,r-01,001,Jeera Rice,Rice,99.50,veg,yes,[],15,true
+SYNTHETIC,R-01,002,Special Thali,Meals,149,,,,30,true
