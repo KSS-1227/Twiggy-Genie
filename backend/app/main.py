@@ -1,6 +1,7 @@
 import json
 import logging
 import re
+from collections import deque
 from contextlib import asynccontextmanager
 from http import HTTPStatus
 from uuid import uuid4
@@ -11,6 +12,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 from starlette.exceptions import HTTPException
 
+from app.api.routes import account, auth
 from app.api.routes.health import router
 from app.core.config import Settings
 from app.db.session import create_engine
@@ -50,11 +52,14 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     api = FastAPI(
         title=settings.app_name,
         version=settings.app_version,
-        description="Twiggy Genie service diagnostics",
+        description="Twiggy Genie diagnostics, authentication and user accounts",
         lifespan=lifespan,
     )
     api.state.settings = settings
+    api.state.issuances = deque()
     api.include_router(router)
+    api.include_router(auth.router)
+    api.include_router(account.router)
 
     @api.exception_handler(HTTPException)
     async def http_error(request: Request, exc: HTTPException):
@@ -83,6 +88,10 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                 raise
             response = error(request, 500, "INTERNAL_ERROR", "Internal server error")
         response.headers["X-Request-ID"] = rid
+        if request.url.path.startswith(
+            ("/api/auth/", "/api/eval/", "/api/profile", "/api/addresses")
+        ):
+            response.headers["Cache-Control"] = "no-store"
         logger.log(
             logging.ERROR if response.status_code >= 500 else logging.INFO,
             json.dumps(
@@ -100,8 +109,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     api.add_middleware(
         CORSMiddleware,
         allow_origins=settings.origins,
-        allow_methods=["GET"],
-        allow_headers=["X-Request-ID"],
+        allow_methods=["GET", "POST", "PATCH", "DELETE"],
+        allow_headers=["X-Request-ID", "Authorization", "Content-Type"],
         expose_headers=["X-Request-ID"],
     )
     return api

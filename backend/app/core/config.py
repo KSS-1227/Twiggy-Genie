@@ -23,6 +23,9 @@ class Settings(BaseSettings):
     supabase_publishable_key: SecretStr | None = None
     supabase_secret_key: SecretStr | None = None
     eval_token_secret: SecretStr | None = None
+    eval_enabled: bool = False
+    eval_ttl_seconds: int = Field(86400, ge=1, le=2592000)
+    eval_requests_per_minute: int = Field(300, ge=1, le=10000)
     llm_provider: str | None = None
     llm_model: str | None = None
     gemini_api_key: SecretStr | None = None

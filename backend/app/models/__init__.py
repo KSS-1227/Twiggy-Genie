@@ -58,16 +58,36 @@ class User(Mutable):
     supabase_id: Mapped[UUID | None] = col(unique=True)
     user_type: Mapped[str] = col(choice("user_type", "regular", "evaluation"))
     active: Mapped[bool] = col(server_default=sa.true())
+    eval_digest: Mapped[bytes | None] = col(unique=True)
+    eval_expires_at: Mapped[datetime | None] = timestamp()
+    __table_args__ = (
+        sa.CheckConstraint(
+            "(eval_digest IS NULL AND eval_expires_at IS NULL) OR "
+            "(user_type='evaluation' AND supabase_id IS NULL AND eval_digest IS NOT NULL "
+            "AND octet_length(eval_digest)=32 AND eval_expires_at IS NOT NULL)",
+            name="evaluation_credentials",
+        ),
+    )
     profile: Mapped["Profile | None"] = relationship(back_populates="user")
+
+
+class RevokedSession(Base):
+    __tablename__ = "revoked_sessions"
+    session_id: Mapped[UUID] = col(primary_key=True)
+    revoked_at: Mapped[datetime] = col(
+        sa.DateTime(timezone=True), server_default=sa.func.now()
+    )
 
 
 class Profile(Mutable):
     __tablename__ = "profiles"
     user_id: Mapped[UUID] = ref("users", unique=True)
     user: Mapped[User] = relationship(back_populates="profile")
-    display_name: Mapped[str]
-    city: Mapped[str]
-    diet: Mapped[str] = col(choice("diet", "veg", "jain", "eggetarian", "nonveg"))
+    display_name: Mapped[str | None]
+    city: Mapped[str | None]
+    diet: Mapped[str | None] = col(
+        choice("diet", "veg", "jain", "eggetarian", "nonveg")
+    )
     allergens: Mapped[list[str] | None] = col(ARRAY(sa.Text))
     default_budget_paise: Mapped[int | None] = amount("default_budget_paise")
 

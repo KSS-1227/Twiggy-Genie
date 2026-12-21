@@ -10,17 +10,7 @@ from pydantic import (
     model_validator,
 )
 
-
-def clean(value):
-    if type(value) is int:
-        return str(value)
-    if not isinstance(value, str) or not value.strip() or "\x00" in value:
-        raise ValueError("Expected nonempty text")
-    return value.strip()
-
-
-def key(value):
-    return " ".join(clean(value).casefold().split())
+from app.core.normalization import Labels, canonical_allergens, clean, key
 
 
 def boolean(value):
@@ -32,15 +22,8 @@ def boolean(value):
     return token in {"yes", "1", "true"}
 
 
-def labels(values):
-    if not isinstance(values, list) or any(not isinstance(v, str) for v in values):
-        raise ValueError("Expected a list of labels")
-    return sorted({key(v) for v in values})
-
-
 Identifier = Annotated[str, BeforeValidator(clean)]
 Flag = Annotated[bool, BeforeValidator(boolean)]
-Labels = Annotated[list[str], BeforeValidator(labels)]
 
 
 class Record(BaseModel):
@@ -113,8 +96,7 @@ class DishRecord(Entry):
             "allergen-free",
         } or any("," in v or ";" in v or "|" in v for v in value):
             raise ValueError("Use null for unknown allergens or [] for known empty")
-        aliases = {"peanut": "peanuts", "milk": "dairy", "eggs": "egg"}
-        return sorted({aliases.get(v, v) for v in value})
+        return canonical_allergens(value)
 
     @field_validator("spice", mode="before")
     @classmethod

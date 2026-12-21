@@ -6,7 +6,6 @@ from uuid import uuid4
 import pytest
 import sqlalchemy as sa
 from sqlalchemy.exc import IntegrityError
-from sqlalchemy.ext.asyncio import AsyncSession, create_async_engine
 
 from app.ingestion.files import load
 from app.ingestion.records import Dataset
@@ -26,36 +25,6 @@ from app.models import (
 )
 
 FIXTURES = Path(__file__).resolve().parents[3] / "data" / "fixtures"
-
-
-@pytest.fixture
-async def db():
-    url = os.getenv("TEST_DATABASE_URL")
-    if not url:
-        pytest.skip("Supply a migrated disposable TEST_DATABASE_URL")
-    target = sa.make_url(url)
-    if (
-        target.host != "127.0.0.1"
-        or target.database not in {"twiggy_test", "twiggy_ci"}
-        or target.query
-        or target.drivername != "postgresql+asyncpg"
-    ):
-        pytest.fail("Refusing non-local test database")
-    engine = create_async_engine(target, hide_parameters=True)
-    try:
-        async with engine.connect() as connection:
-            transaction = await connection.begin()
-            try:
-                async with AsyncSession(
-                    connection,
-                    join_transaction_mode="create_savepoint",
-                    expire_on_commit=False,
-                ) as session:
-                    yield session
-            finally:
-                await transaction.rollback()
-    finally:
-        await engine.dispose()
 
 
 async def insert(db, model, **values):
@@ -79,7 +48,7 @@ async def test_migrated_private_schema(db):
         ).all()
     )
     assert tables == {t.name for t in Base.metadata.tables.values()}
-    assert len(tables) == 13
+    assert len(tables) == 14
     assert not await db.scalar(
         sa.text("SELECT has_schema_privilege('public','twiggy','usage')")
     )
