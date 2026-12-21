@@ -1,4 +1,4 @@
-from typing import Literal, Self
+from typing import Annotated, Literal, Self
 
 from pydantic import AnyHttpUrl, Field, SecretStr, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
@@ -15,6 +15,14 @@ class Settings(BaseSettings):
     log_level: Literal["DEBUG", "INFO", "WARNING", "ERROR", "CRITICAL"] = "INFO"
     host: str = "127.0.0.1"
     port: int = Field(8000, ge=1, le=65535)
+    delivery_speed_kmph: float = Field(24, ge=1, le=150)
+    city_references: dict[
+        str,
+        tuple[
+            Annotated[float, Field(ge=-90, le=90)],
+            Annotated[float, Field(ge=-180, le=180)],
+        ],
+    ] = Field(default_factory=dict)
     database_url: SecretStr | None = None
     migration_database_url: SecretStr | None = None
     frontend_url: AnyHttpUrl = AnyHttpUrl("http://localhost:3000")

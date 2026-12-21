@@ -12,7 +12,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 from starlette.exceptions import HTTPException
 
-from app.api.routes import account, auth
+from app.api.routes import account, auth, catalogue
 from app.api.routes.health import router
 from app.core.config import Settings
 from app.db.session import create_engine
@@ -60,6 +60,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     api.include_router(router)
     api.include_router(auth.router)
     api.include_router(account.router)
+    api.include_router(catalogue.router)
 
     @api.exception_handler(HTTPException)
     async def http_error(request: Request, exc: HTTPException):
@@ -89,7 +90,14 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             response = error(request, 500, "INTERNAL_ERROR", "Internal server error")
         response.headers["X-Request-ID"] = rid
         if request.url.path.startswith(
-            ("/api/auth/", "/api/eval/", "/api/profile", "/api/addresses")
+            (
+                "/api/auth/",
+                "/api/eval/",
+                "/api/profile",
+                "/api/addresses",
+                "/api/restaurants",
+                "/api/dishes",
+            )
         ):
             response.headers["Cache-Control"] = "no-store"
         logger.log(

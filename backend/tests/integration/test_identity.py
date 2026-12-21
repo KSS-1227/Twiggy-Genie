@@ -9,12 +9,9 @@ import jwt
 import pytest
 import sqlalchemy as sa
 from cryptography.hazmat.primitives.asymmetric import ec
-from sqlalchemy.ext.asyncio import AsyncSession
 from supabase_auth import AsyncGoTrueClient
 
-from app.core.config import Settings
-from app.db.session import get_session
-from app.main import create_app, logger
+from app.main import logger
 from app.models import Profile, User
 from app.services import identity
 
@@ -31,34 +28,6 @@ ADDRESS = {
 
 def auth(token):
     return {"Authorization": "Bearer " + token}
-
-
-@pytest.fixture
-async def api(db):
-    app = create_app(
-        Settings(
-            _env_file=None,
-            app_env="test",
-            eval_enabled=True,
-            supabase_url=BASE,
-            supabase_publishable_key="test-public",
-        )
-    )
-
-    async def session():
-        async with AsyncSession(
-            db.bind, join_transaction_mode="create_savepoint", expire_on_commit=False
-        ) as s:
-            yield s
-
-    app.dependency_overrides[get_session] = session
-    async with (
-        app.router.lifespan_context(app),
-        httpx.AsyncClient(
-            transport=httpx.ASGITransport(app=app), base_url="http://test"
-        ) as client,
-    ):
-        yield client, app.state.settings
 
 
 async def issue(client, **values):
@@ -348,6 +317,7 @@ async def test_auth_flow(api, db, server, caplog):
         h = auth(refreshed.json()["access_token"])
         assert (await client.get("/api/auth/me", headers=h)).json() == user
         assert (await client.get("/api/profile", headers=h)).json()["diet"] is None
+        assert (await client.get("/api/restaurants", headers=h)).status_code == 200
         assert (
             await client.patch("/api/profile", headers=h, json={"city": "Jaipur"})
         ).json()["city"] == "Jaipur"

@@ -1,8 +1,15 @@
 import os
+from datetime import datetime
 
+import httpx
 import pytest
 import sqlalchemy as sa
 from sqlalchemy.ext.asyncio import AsyncSession, create_async_engine
+
+from app.core.config import Settings
+from app.db.session import get_session
+from app.main import create_app
+from app.services.delivery import IST, clock
 
 
 @pytest.fixture
@@ -33,3 +40,32 @@ async def db():
                 await transaction.rollback()
     finally:
         await engine.dispose()
+
+
+@pytest.fixture
+async def api(db):
+    app = create_app(
+        Settings(
+            _env_file=None,
+            app_env="test",
+            eval_enabled=True,
+            supabase_url="https://project.example",
+            supabase_publishable_key="test-public",
+        )
+    )
+
+    async def session():
+        async with AsyncSession(
+            db.bind, join_transaction_mode="create_savepoint", expire_on_commit=False
+        ) as s:
+            yield s
+
+    app.dependency_overrides[get_session] = session
+    app.dependency_overrides[clock] = lambda: datetime(2026, 1, 1, 12, tzinfo=IST)
+    async with (
+        app.router.lifespan_context(app),
+        httpx.AsyncClient(
+            transport=httpx.ASGITransport(app=app), base_url="http://test"
+        ) as client,
+    ):
+        yield client, app.state.settings
