@@ -14,11 +14,13 @@ from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 from starlette.exceptions import HTTPException
+from starlette.routing import Route
 
 from app.api.routes import account, auth, cart, catalogue, orders
 from app.api.routes.health import router
 from app.core.config import Settings
 from app.db.session import create_engine
+from app.mcp_server.transport import Endpoint, manager
 from app.services import lifecycle
 from app.services.cart_rules import MESSAGES, CartError
 from app.services.orders import OrderError
@@ -55,7 +57,9 @@ async def lifespan(app: FastAPI):
         else None
     )
     try:
-        yield
+        app.state.mcp = manager(settings)
+        async with app.state.mcp.run():
+            yield
     finally:
         if task:
             task.cancel()
@@ -81,6 +85,14 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     api.include_router(catalogue.router)
     api.include_router(cart.router)
     api.include_router(orders.router)
+    api.router.routes.append(
+        Route(
+            "/mcp",
+            Endpoint(),
+            methods=["POST", "GET", "DELETE"],
+            include_in_schema=False,
+        )
+    )
 
     @api.exception_handler(OrderError)
     async def order_error(request: Request, exc: OrderError):
@@ -128,6 +140,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     @api.middleware("http")
     async def diagnostics(request: Request, call_next):
         incoming = request.headers.get("x-request-id", "")
+        if request.url.path == "/mcp":
+            incoming = ""
         rid = (
             incoming if re.fullmatch(r"[A-Za-z0-9._-]{1,64}", incoming) else uuid4().hex
         )
@@ -149,6 +163,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                 "/api/dishes",
                 "/api/cart",
                 "/api/orders",
+                "/mcp",
             )
         ):
             response.headers["Cache-Control"] = "no-store"
@@ -175,6 +190,9 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             "Authorization",
             "Content-Type",
             "Idempotency-Key",
+            "MCP-Protocol-Version",
+            "MCP-Session-Id",
+            "Last-Event-ID",
         ],
         expose_headers=["X-Request-ID"],
     )

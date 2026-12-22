@@ -44,6 +44,14 @@ class Settings(BaseSettings):
     gemini_api_key: SecretStr | None = None
     groq_api_key: SecretStr | None = None
     mcp_server_url: SecretStr | None = None
+    mcp_allowed_hosts: list[str] = [
+        "localhost",
+        "127.0.0.1",
+        "[::1]",
+        "localhost:8000",
+        "127.0.0.1:8000",
+        "[::1]:8000",
+    ]
 
     @property
     def origins(self) -> list[str]:

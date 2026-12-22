@@ -223,7 +223,7 @@ async def alternatives(db, stmt, filters):
     return [name for name in filters if row[name]]
 
 
-def page_query(stmt, q, menu):
+def page_query(stmt, q, menu, offset=None):
     matches = stmt.cte("matches")
     if not menu:
         c = matches.c
@@ -241,7 +241,7 @@ def page_query(stmt, q, menu):
     return (
         result.order_by(*ordering(q, matches.c, menu))
         .limit(q.page_size)
-        .offset((q.page - 1) * q.page_size)
+        .offset(offset if offset is not None else (q.page - 1) * q.page_size)
     )
 
 
@@ -307,6 +307,7 @@ async def search(
     restaurant_id: UUID | None = None,
     dish_id: UUID | None = None,
     menu: bool = False,
+    offset: int | None = None,
 ):
     profile, location, trips = await context(
         db, user.user_id, q, settings, now, restaurant_id
@@ -319,8 +320,8 @@ async def search(
     if trips and policy.categories:
         base, filters = candidates(q, policy, spending, trips, dish_id)
         stmt = base.where(*filters.values())
-        rows = (await db.execute(page_query(stmt, q, menu))).all()
-        if not rows and q.page > 1:
+        rows = (await db.execute(page_query(stmt, q, menu, offset))).all()
+        if not rows and (q.page > 1 or offset):
             first = (
                 await db.execute(
                     page_query(stmt, q.model_copy(update={"page": 1}), menu)

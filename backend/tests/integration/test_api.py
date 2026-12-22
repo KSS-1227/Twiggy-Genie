@@ -3,6 +3,7 @@ from unittest.mock import AsyncMock, MagicMock
 from uuid import UUID
 
 import pytest
+from asgi_lifespan import LifespanManager
 from httpx import ASGITransport, AsyncClient
 
 from app.core.config import Settings
@@ -12,7 +13,7 @@ from app.main import create_app
 @asynccontextmanager
 async def http_client(api):
     async with (
-        api.router.lifespan_context(api),
+        LifespanManager(api),
         AsyncClient(transport=ASGITransport(app=api), base_url="http://test") as http,
     ):
         yield http

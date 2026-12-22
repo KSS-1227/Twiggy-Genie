@@ -4,6 +4,7 @@ from datetime import datetime
 import httpx
 import pytest
 import sqlalchemy as sa
+from asgi_lifespan import LifespanManager
 from sqlalchemy.ext.asyncio import AsyncSession, create_async_engine
 
 from app.api.routes.orders import order_clock
@@ -70,7 +71,7 @@ async def api(db, instant):
     app.dependency_overrides[clock] = lambda: instant[0]
     app.dependency_overrides[order_clock] = lambda: lambda: instant[0]
     async with (
-        app.router.lifespan_context(app),
+        LifespanManager(app),
         httpx.AsyncClient(
             transport=httpx.ASGITransport(app=app), base_url="http://test"
         ) as client,
