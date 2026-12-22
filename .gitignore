@@ -33,3 +33,4 @@ secrets*
 Thumbs.db
 data/raw/*
 !data/raw/.gitkeep
+twiggy_genie_v1/

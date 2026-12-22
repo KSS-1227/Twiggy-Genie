@@ -8,3 +8,4 @@ export const metadata = {
 export default function Layout({ children }: { children: React.ReactNode }) {
   return <html lang="en"><body className="bg-background text-foreground antialiased">{children}</body></html>;
 }
+import "./workspace.css";

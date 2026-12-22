@@ -61,7 +61,12 @@ async def preview(turn, m):
             "cart_version",
         }
     }
-    turn.answer.order_preview = data
+    destination = result["delivery_destination"]
+    turn.answer.order_preview = {
+        **data,
+        "destination_label": public(destination["label"]),
+        "destination_city": public(destination["city"]),
+    }
     eta = data["estimated_delivery_minutes"]
     delivery = f" Estimated delivery in {eta} minutes." if eta is not None else ""
     turn.say("ORDER_PREVIEW", f"{summary(data)}.{delivery} Place this order?")

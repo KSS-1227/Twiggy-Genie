@@ -78,7 +78,14 @@ async def messages(
         .limit(50)
     )
     return [
-        {"role": r.role, "content": r.content, "created_at": r.created_at}
+        {
+            "role": r.role,
+            "content": r.content,
+            "created_at": r.created_at,
+            "reply": (r.tool_metadata or {}).get("answer")
+            if r.role == "assistant"
+            else None,
+        }
         for r in reversed(rows.all())
     ]
 
