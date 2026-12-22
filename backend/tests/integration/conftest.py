@@ -6,6 +6,7 @@ import pytest
 import sqlalchemy as sa
 from sqlalchemy.ext.asyncio import AsyncSession, create_async_engine
 
+from app.api.routes.orders import order_clock
 from app.core.config import Settings
 from app.db.session import get_session
 from app.main import create_app
@@ -43,7 +44,12 @@ async def db():
 
 
 @pytest.fixture
-async def api(db):
+def instant():
+    return [datetime(2026, 1, 1, 12, tzinfo=IST)]
+
+
+@pytest.fixture
+async def api(db, instant):
     app = create_app(
         Settings(
             _env_file=None,
@@ -61,7 +67,8 @@ async def api(db):
             yield s
 
     app.dependency_overrides[get_session] = session
-    app.dependency_overrides[clock] = lambda: datetime(2026, 1, 1, 12, tzinfo=IST)
+    app.dependency_overrides[clock] = lambda: instant[0]
+    app.dependency_overrides[order_clock] = lambda: lambda: instant[0]
     async with (
         app.router.lifespan_context(app),
         httpx.AsyncClient(

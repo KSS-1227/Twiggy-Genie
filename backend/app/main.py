@@ -1,8 +1,9 @@
+import asyncio
 import json
 import logging
 import re
 from collections import deque
-from contextlib import asynccontextmanager
+from contextlib import asynccontextmanager, suppress
 from decimal import Decimal
 from http import HTTPStatus
 from uuid import uuid4
@@ -14,11 +15,13 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 from starlette.exceptions import HTTPException
 
-from app.api.routes import account, auth, cart, catalogue
+from app.api.routes import account, auth, cart, catalogue, orders
 from app.api.routes.health import router
 from app.core.config import Settings
 from app.db.session import create_engine
+from app.services import lifecycle
 from app.services.cart_rules import MESSAGES, CartError
+from app.services.orders import OrderError
 
 logger = logging.getLogger("twiggy")
 
@@ -46,9 +49,18 @@ async def lifespan(app: FastAPI):
         logger.propagate = False
     engine = create_engine(settings.database_url) if settings.database_url else None
     app.state.engine = engine
+    task = (
+        asyncio.create_task(lifecycle.worker(engine, settings))
+        if engine is not None and settings.order_worker_enabled
+        else None
+    )
     try:
         yield
     finally:
+        if task:
+            task.cancel()
+            with suppress(asyncio.CancelledError):
+                await task
         if engine is not None:
             await engine.dispose()
 
@@ -68,6 +80,11 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     api.include_router(account.router)
     api.include_router(catalogue.router)
     api.include_router(cart.router)
+    api.include_router(orders.router)
+
+    @api.exception_handler(OrderError)
+    async def order_error(request: Request, exc: OrderError):
+        return error(request, exc.status, exc.code, str(exc))
 
     @api.exception_handler(CartError)
     async def cart_error(request: Request, exc: CartError):
@@ -86,6 +103,16 @@ def create_app(settings: Settings | None = None) -> FastAPI:
 
     @api.exception_handler(RequestValidationError)
     async def validation(request: Request, exc: RequestValidationError):
+        if (
+            request.url.path in {"/api/orders", "/api/orders/confirm-extra"}
+            and request.method == "POST"
+            and any(
+                e["type"] == "missing"
+                and e["loc"] in {("body",), ("body", "confirmation_id")}
+                for e in exc.errors()
+            )
+        ):
+            return await order_error(request, OrderError("CONFIRMATION_REQUIRED", 422))
         if request.url.path.startswith("/api/cart/") and any(
             e["loc"] == ("body", "quantity") for e in exc.errors()
         ):
@@ -121,6 +148,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                 "/api/restaurants",
                 "/api/dishes",
                 "/api/cart",
+                "/api/orders",
             )
         ):
             response.headers["Cache-Control"] = "no-store"

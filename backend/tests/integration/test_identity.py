@@ -370,3 +370,53 @@ async def test_verification_and_token_separation(api, server):
         await client.get("/api/auth/me", headers=auth("ev_" + server.token()))
     ).status_code == 401
     assert not server.calls
+
+
+async def test_regular_checkout_requires_address(api, db, server):
+    from app.models import Dish, Restaurant
+
+    client, _ = api
+    client.headers.update(auth(server.token()))
+    restaurant = Restaurant(
+        external_id="address-test",
+        source="synthetic",
+        name="Kitchen",
+        city="Mumbai",
+        latitude=19,
+        longitude=73,
+        available=True,
+        cuisines=["Indian"],
+    )
+    dish = Dish(
+        restaurant=restaurant,
+        name="Rice",
+        external_id="rice",
+        price_paise=10000,
+        category="meal",
+        diet="veg",
+        allergens=[],
+        available=True,
+        prep_minutes=12,
+    )
+    db.add(dish)
+    await db.commit()
+    assert (
+        await client.patch(
+            "/api/profile", json={"city": "Mumbai", "diet": "veg", "allergens": []}
+        )
+    ).status_code == 200
+    assert (
+        await client.post("/api/cart/items", json={"dish_id": str(dish.id)})
+    ).status_code == 200
+    rejected = await client.post("/api/orders/preview")
+    assert rejected.json()["error"]["code"] == "CHECKOUT_VALIDATION_FAILED"
+    assert (await client.post("/api/addresses", json=ADDRESS)).status_code == 201
+    quote = (await client.post("/api/orders/preview")).json()
+    assert not quote["delivery_destination"]["simulated"]
+    order = await client.post(
+        "/api/orders", json={"confirmation_id": quote["confirmation_id"]}
+    )
+    assert (
+        order.status_code == 200
+        and order.json()["delivery_destination"]["details"] == ADDRESS["details"]
+    )

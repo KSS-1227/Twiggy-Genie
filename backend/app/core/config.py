@@ -17,6 +17,10 @@ class Settings(BaseSettings):
     port: int = Field(8000, ge=1, le=65535)
     delivery_speed_kmph: float = Field(24, ge=1, le=150)
     cart_quantity_limit: int = Field(20, ge=1, le=1000)
+    confirmation_ttl_seconds: int = Field(300, ge=1, le=86400)
+    order_transition_seconds: tuple[int, int, int, int] = (15, 35, 70, 120)
+    order_poll_seconds: float = Field(2, gt=0, le=300)
+    order_worker_enabled: bool = True
     city_references: dict[
         str,
         tuple[
@@ -48,6 +52,9 @@ class Settings(BaseSettings):
 
     @model_validator(mode="after")
     def check_environment(self) -> Self:
+        offsets = self.order_transition_seconds
+        if not 0 < offsets[0] < offsets[1] < offsets[2] < offsets[3] <= 86400:
+            raise ValueError("Order transition offsets must increase within a day")
         for url in [self.frontend_url, *(self.cors_origins or [])]:
             if (
                 url.username

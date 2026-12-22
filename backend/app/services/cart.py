@@ -264,6 +264,18 @@ async def reject(
     )
 
 
+async def revoke_confirmations(db, cart):
+    await db.execute(
+        sa.update(OrderConfirmation)
+        .where(
+            OrderConfirmation.cart_id == cart.id,
+            OrderConfirmation.user_id == cart.user_id,
+            OrderConfirmation.state.in_(["pending", "confirmed"]),
+        )
+        .values(state="revoked")
+    )
+
+
 async def save(db, cart, rows, proposed, limits, view):
     cart.version += 1
     cart.restaurant_id = view.restaurant.restaurant_id if view.restaurant else None
@@ -288,17 +300,41 @@ async def save(db, cart, rows, proposed, limits, view):
                     quantity=line.quantity,
                 )
             )
-    await db.execute(
-        sa.update(OrderConfirmation)
-        .where(
-            OrderConfirmation.cart_id == cart.id,
-            OrderConfirmation.user_id == cart.user_id,
-            OrderConfirmation.state.in_(["pending", "confirmed"]),
-        )
-        .values(state="revoked")
-    )
+    await revoke_confirmations(db, cart)
     view.version = cart.version
     view.cart_id = cart.id
+
+
+async def lock_cart(db: AsyncSession, user: Principal):
+    uid = user.user_id
+    # The owner exists before the first cart. Lock it before checking retry keys,
+    # versions or totals so concurrent requests all observe the last commit.
+    owner = await db.scalar(
+        sa.select(User.id)
+        .where(User.id == uid, User.active, User.user_type == user.user_type)
+        .with_for_update()
+    )
+    if not owner:
+        raise CartError("INACTIVE_USER", 403)
+    cart = await db.scalar(
+        sa.select(Cart)
+        .where(Cart.user_id == uid, Cart.status == "active")
+        .with_for_update()
+    )
+    rows = {}
+    if cart:
+        rows = {
+            r.dish_id: r
+            for r in await db.scalars(
+                sa.select(CartItem)
+                .where(CartItem.cart_id == cart.id)
+                .order_by(CartItem.created_at, CartItem.id)
+                .with_for_update()
+            )
+        }
+    else:
+        cart = Cart(user_id=uid, version=0)
+    return cart, rows
 
 
 async def cart_operation(
@@ -315,33 +351,7 @@ async def cart_operation(
     cmd = cmd or Mutation()
     uid = user.user_id
     async with db.begin():
-        # The owner exists before the first cart. Lock it before checking retry keys,
-        # versions or totals so concurrent requests all observe the last commit.
-        owner = await db.scalar(
-            sa.select(User.id)
-            .where(User.id == uid, User.active, User.user_type == user.user_type)
-            .with_for_update()
-        )
-        if not owner:
-            raise CartError("INACTIVE_USER", 403)
-        cart = await db.scalar(
-            sa.select(Cart)
-            .where(Cart.user_id == uid, Cart.status == "active")
-            .with_for_update()
-        )
-        rows = {}
-        if cart:
-            rows = {
-                r.dish_id: r
-                for r in await db.scalars(
-                    sa.select(CartItem)
-                    .where(CartItem.cart_id == cart.id)
-                    .order_by(CartItem.created_at, CartItem.id)
-                    .with_for_update()
-                )
-            }
-        else:
-            cart = Cart(user_id=uid, version=0)
+        cart, rows = await lock_cart(db, user)
         record, replay = await retry_record(
             db, uid, idempotency_key, action, item_id, cmd
         )

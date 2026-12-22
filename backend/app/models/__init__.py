@@ -201,6 +201,7 @@ class CartItem(Mutable):
 
 class OrderConfirmation(Mutable):
     __tablename__ = "order_confirmations"
+    preview_snapshot: Mapped[dict | None] = col(JSONB)
     user_id: Mapped[UUID]
     cart_id: Mapped[UUID]
     cart_version: Mapped[int] = col(
@@ -246,6 +247,8 @@ STATUSES = (
 
 class Order(Mutable):
     __tablename__ = "orders"
+    restaurant_snapshot: Mapped[dict | None] = col(JSONB)
+    idempotency_digest: Mapped[bytes | None]
     user_id: Mapped[UUID]
     restaurant_id: Mapped[UUID] = ref("restaurants")
     reference: Mapped[str] = col(unique=True)
@@ -259,7 +262,11 @@ class Order(Mutable):
     cancelled_at: Mapped[datetime | None] = timestamp()
     cancellation_reason: Mapped[str | None]
     items: Mapped[list["OrderItem"]] = relationship(passive_deletes="all")
+    events: Mapped[list["OrderStatusHistory"]] = relationship(passive_deletes="all")
     __table_args__ = (
+        sa.UniqueConstraint(
+            "user_id", "idempotency_digest", name="order_retry_per_owner"
+        ),
         sa.ForeignKeyConstraint(
             ["user_id", "confirmation_id"],
             ["twiggy.order_confirmations.user_id", "twiggy.order_confirmations.id"],
@@ -289,7 +296,10 @@ class OrderStatusHistory(Entity):
     previous_status: Mapped[str | None] = col(choice("previous_status", *STATUSES))
     new_status: Mapped[str] = col(choice("new_status", *STATUSES))
     event_metadata: Mapped[dict | None] = col(JSONB)
-    __table_args__ = (sa.Index("order_timeline", "order_id", "created_at"),)
+    __table_args__ = (
+        sa.Index("order_timeline", "order_id", "created_at"),
+        sa.UniqueConstraint("order_id", "new_status", name="order_status_once"),
+    )
 
 
 class Conversation(Mutable):
