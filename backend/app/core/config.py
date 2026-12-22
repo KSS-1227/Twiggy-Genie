@@ -41,6 +41,15 @@ class Settings(BaseSettings):
     eval_requests_per_minute: int = Field(300, ge=1, le=10000)
     llm_provider: str | None = None
     llm_model: str | None = None
+    llm_temperature: float = Field(0, ge=0, le=2)
+    llm_timeout_seconds: float = Field(15, gt=0, le=60)
+    llm_retries: int = Field(1, ge=0, le=3)
+    llm_input_usd_per_million: float | None = Field(None, ge=0)
+    llm_output_usd_per_million: float | None = Field(None, ge=0)
+    agent_tool_limit: int = Field(8, ge=1, le=20)
+    agent_iteration_limit: int = Field(24, ge=1, le=64)
+    agent_tool_timeout: float = Field(12, gt=0, le=60)
+    agent_capability_key: SecretStr | None = Field(None, min_length=32)
     gemini_api_key: SecretStr | None = None
     groq_api_key: SecretStr | None = None
     mcp_server_url: SecretStr | None = None

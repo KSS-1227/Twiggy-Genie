@@ -4,6 +4,7 @@ import logging
 import re
 from collections import deque
 from contextlib import asynccontextmanager, suppress
+from datetime import UTC, datetime
 from decimal import Decimal
 from http import HTTPStatus
 from uuid import uuid4
@@ -16,7 +17,8 @@ from fastapi.responses import JSONResponse
 from starlette.exceptions import HTTPException
 from starlette.routing import Route
 
-from app.api.routes import account, auth, cart, catalogue, orders
+from app.agent.provider import understand
+from app.api.routes import account, auth, cart, catalogue, chat, orders
 from app.api.routes.health import router
 from app.core.config import Settings
 from app.db.session import create_engine
@@ -78,6 +80,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         lifespan=lifespan,
     )
     api.state.settings = settings
+    api.state.intent_provider = understand
+    api.include_router(chat.router)
     api.state.issuances = deque()
     api.include_router(router)
     api.include_router(auth.router)
@@ -139,8 +143,9 @@ def create_app(settings: Settings | None = None) -> FastAPI:
 
     @api.middleware("http")
     async def diagnostics(request: Request, call_next):
+        request.state.received_at = datetime.now(UTC)
         incoming = request.headers.get("x-request-id", "")
-        if request.url.path == "/mcp":
+        if request.url.path.startswith(("/mcp", "/api/chat", "/api/conversations")):
             incoming = ""
         rid = (
             incoming if re.fullmatch(r"[A-Za-z0-9._-]{1,64}", incoming) else uuid4().hex
@@ -163,6 +168,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                 "/api/dishes",
                 "/api/cart",
                 "/api/orders",
+                "/api/chat",
+                "/api/conversations",
                 "/mcp",
             )
         ):

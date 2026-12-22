@@ -1,0 +1,254 @@
+from decimal import Decimal
+
+from app.agent.checkout import summary
+from app.agent.policy import choose, compatible
+from app.agent.transport import ToolFailure, public
+
+
+def filters(p):
+    return {
+        "diet": p.diet,
+        "excluded_allergens": p.allergens,
+        "max_price": str(p.budget) if p.budget is not None else None,
+        "max_eta_minutes": p.eta,
+        "spice_level": p.spice,
+        "cuisine": p.cuisine,
+    }
+
+
+def restaurant(m, i):
+    if i.restaurant:
+        rows = {d["restaurant_id"]: d for d in m.results}
+        return choose(list(rows.values()), term=i.restaurant, field="restaurant_name")
+    if i.same_restaurant and m.cart and m.cart["restaurant"]:
+        return m.cart["restaurant"]
+    if i.ordinal and i.action == "menu":
+        return choose(m.results, i.ordinal)
+    return m.selected or choose(
+        list({d["restaurant_id"]: d for d in m.results}.values())
+    )
+
+
+async def discover(turn, m, i, rid=None):
+    p = m.preferences
+    if i.more:
+        rid = rid or m.menu_id
+    args = filters(p)
+    if i.cheaper:
+        if not m.results:
+            return turn.ask("Which dish should I compare prices with?")
+        ceiling = min(Decimal(d["price"]) for d in m.results) - Decimal(".01")
+        args.update(
+            max_price=str(min(ceiling, p.budget) if p.budget is not None else ceiling),
+            sort_by="price_asc",
+        )
+    if not rid and (i.same_restaurant or i.action == "menu" or p.restaurant):
+        r = restaurant(m, i)
+        rid = r["restaurant_id"] if r else None
+        if not rid and not p.restaurant:
+            return request_choice(turn, m, i, "Which restaurant’s menu would you like?")
+    offset = m.offset + len(m.results) if i.more else 0
+    query = p.query if i.action != "menu" else i.query
+    if not rid:
+        found = await turn.tools.call(
+            "search_restaurants",
+            query=p.restaurant or query,
+            limit=3,
+            offset=offset,
+            **args,
+        )
+        rows = found["items"]
+        if p.restaurant:
+            match = choose(rows, term=p.restaurant, field="name")
+            if not match:
+                return turn.ask("Which open restaurant should I look in?")
+            rid = match["restaurant_id"]
+        elif found["total"] == 1 and rows and not offset:
+            rid = rows[0]["restaurant_id"]
+        dishes = [r["recommended_dish"] for r in rows]
+    if rid:
+        found = await turn.tools.call(
+            "get_menu", restaurant_id=rid, query=query, limit=3, offset=offset, **args
+        )
+        dishes = found["items"]
+    m.offset = offset
+    m.menu_id = rid
+    m.results = [public(d) for d in dishes if compatible(d, p)]
+    m.last_results["matches"] = found["total"]
+    if not m.results:
+        turn.say(
+            "RECOMMENDATIONS",
+            "I found no matching dishes. Try a different cuisine or spice level.",
+        )
+        return None
+    return m.results
+
+
+def recommend(turn, m):
+    for dish in m.results:
+        reason = (
+            f"{dish['dish_name']} at {dish['restaurant_name']} costs ₹{dish['price']}"
+        )
+        if dish["eta_minutes"] is not None:
+            reason += f", estimated delivery in {dish['eta_minutes']} minutes"
+        turn.answer.recommendations.append({**dish, "reason": reason + "."})
+    turn.say(
+        "RECOMMENDATIONS",
+        "\n".join(
+            f"{n}. {r['reason']}" for n, r in enumerate(turn.answer.recommendations, 1)
+        ),
+    )
+
+
+async def cart_view(turn, m):
+    m.cart = public(await turn.tools.call("view_cart"))
+    return m.cart
+
+
+def request_choice(turn, m, i, question):
+    m.resume = i
+    turn.ask(question)
+
+
+async def change(turn, m, i):
+    action = i.action
+    p = m.preferences
+    cart = m.cart
+    if not cart and action != "add":
+        cart = await cart_view(turn, m)
+    rows = cart["items"] if cart else []
+    line = None
+    if action not in ("add", "clear"):
+        term = i.target or (i.query if action != "replace" else None)
+        if "previous" in turn.text or "last item" in turn.text:
+            line = next((r for r in rows if r["item_id"] == m.last_item), None)
+        else:
+            line = choose(
+                rows, None if action == "replace" and i.target else i.ordinal, term
+            )
+        if not line:
+            turn.answer.cart = cart
+            return request_choice(
+                turn,
+                m,
+                i,
+                "Which cart item do you mean?"
+                if rows
+                else "Your cart is empty. What would you like to find?",
+            )
+    args = {"expected_version": cart["version"] if cart else None}
+    if line:
+        args["item_id"] = line["item_id"]
+    dish = None
+    if action in ("add", "replace"):
+        candidates = m.results
+        rid = (
+            cart["restaurant"]["restaurant_id"] if cart and cart["restaurant"] else None
+        )
+        dish = choose(candidates, i.ordinal, i.query)
+        if i.ordinal and not dish:
+            return request_choice(
+                turn, m, i, "Which of the listed dishes should I use?"
+            )
+        if not i.ordinal and (
+            (action == "replace" and not turn.resuming)
+            or (i.query and not dish)
+            or not candidates
+        ):
+            if not i.query and action == "add":
+                return request_choice(turn, m, i, "Which dish would you like to add?")
+            candidates = await discover(turn, m, i, rid)
+            if not candidates:
+                return
+            dish = choose(candidates, term=i.query) or choose(candidates)
+        if not dish:
+            recommend(turn, m)
+            return request_choice(turn, m, i, "Which listed dish should I use?")
+        if not compatible(dish, p):
+            raise ToolFailure("DIET_CONFLICT")
+        if p.spice and dish["spice"] != p.spice:
+            return turn.ask(
+                "That dish doesn’t match your spice preference. Should I look for another?"
+            )
+        args.update(
+            dish_id=dish["dish_id"],
+            quantity=i.quantity or (1 if action == "add" else None),
+        )
+    elif action in ("set", "increase", "decrease"):
+        if not i.quantity and action == "set":
+            return request_choice(turn, m, i, "What quantity would you like?")
+        q = i.quantity or 1
+        if action != "set":
+            q = line["quantity"] + (q if action == "increase" else -q)
+        if q < 0:
+            return turn.ask(
+                "That’s more than the current quantity. How many should remain?"
+            )
+        if q == 0:
+            action = "remove"
+        else:
+            args["quantity"] = q
+    if action not in ("remove", "clear"):
+        if any(not compatible(r, p) for r in rows if action != "replace" or r != line):
+            return turn.ask(
+                "An existing item conflicts with your preferences. Which item should we remove?"
+            )
+        if p.budget is not None:
+            args["budget"] = str(p.budget)
+        if p.eta:
+            args["max_eta_minutes"] = min(
+                p.eta, (cart or {}).get("max_eta_minutes") or p.eta
+            )
+    name = {
+        "add": "add_to_cart",
+        "replace": "replace_cart_item",
+        "clear": "clear_cart",
+        "remove": "remove_from_cart",
+    }.get(action, "update_cart_item")
+    updated = public(await turn.tools.call(name, **args))
+    if dish:
+        m.selected = dish
+    did = dish["dish_id"] if dish else line["dish_id"] if line else None
+    m.last_item = next(
+        (r["item_id"] for r in updated["items"] if r["dish_id"] == did), None
+    )
+    m.cart = turn.answer.cart = updated
+    turn.say(
+        "CART_UPDATED", summary(updated) if updated["items"] else "Your cart is empty."
+    )
+
+
+async def execute(turn, m, i):
+    if i.action in ("search", "menu"):
+        if await discover(turn, m, i):
+            recommend(turn, m)
+    elif i.action == "cart":
+        data = await cart_view(turn, m)
+        turn.answer.cart = data
+        turn.say("TEXT", summary(data) if data["items"] else "Your cart is empty.")
+    elif i.action in ("history", "track", "cancel"):
+        if i.action == "history" or not m.order and not m.orders:
+            m.orders = public(
+                (await turn.tools.call("get_order_history", page_size=5))["items"]
+            )
+        if i.action == "history":
+            turn.answer.order_status = {"items": m.orders}
+            turn.say(
+                "ORDER_TRACKING",
+                ", ".join(f"{o['reference']} · {o['status']}" for o in m.orders)
+                or "No orders yet.",
+            )
+            return
+        order = (
+            choose(m.orders, i.ordinal) if i.ordinal else m.order or choose(m.orders)
+        )
+        if not order:
+            return turn.ask("Which order from your history do you mean?")
+        name = "cancel_order" if i.action == "cancel" else "track_order"
+        m.order = public(await turn.tools.call(name, order_id=order["order_id"]))
+        turn.answer.order_status = m.order
+        turn.say(
+            "ORDER_TRACKING", f"Order {m.order['reference']} · {m.order['status']}"
+        )
+    else:
+        await change(turn, m, i)

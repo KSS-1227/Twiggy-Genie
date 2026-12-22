@@ -1,0 +1,300 @@
+import re
+from datetime import UTC, datetime
+from time import perf_counter
+from typing import TypedDict
+
+from langgraph.graph import END, START, StateGraph
+from langsmith import tracing_context
+from pydantic import ValidationError
+
+from app.agent import actions, checkout, policy
+from app.agent.provider import ModelFailure, sanitize
+from app.agent.transport import ToolFailure, Tools
+from app.agent.types import Answer, Intent, Memory
+from app.models import Message
+
+
+class State(TypedDict, total=False):
+    memory: Memory
+    intent: Intent
+    route: str
+
+
+def literal(text):
+    match = re.fullmatch(
+        r"(?:(?:yes|haan) (?:but )?)?(make it|add|remove) (one|two|three|four|five|\d+)( more)?",
+        text,
+    )
+    if match:
+        quantity = (
+            int(match[2])
+            if match[2].isdigit()
+            else ["", "one", "two", "three", "four", "five"].index(match[2])
+        )
+        return Intent(
+            action={
+                "make it": "set",
+                "add": "increase" if match[3] else "add",
+                "remove": "decrease",
+            }[match[1]],
+            quantity=quantity,
+        )
+    simple = {
+        "show my cart": "cart",
+        "view cart": "cart",
+        "checkout": "checkout",
+        "proceed to checkout": "checkout",
+        "clear cart": "clear",
+        "clear my cart": "clear",
+        "track my order": "track",
+        "cancel my order": "cancel",
+        "show my orders": "history",
+        "show more": "search",
+    }
+    if text in simple:
+        return Intent(action=simple[text], more=text == "show more")
+    return None
+
+
+class Turn:
+    def __init__(self, request, row, uid, bearer, key, payload, db, arrived):
+        self.settings = request.app.state.settings
+        self.model = request.app.state.intent_provider
+        self.row, self.uid, self.key, self.db = row, uid, key, db
+        self.arrived = arrived
+        self.start = perf_counter()
+        self.raw = sanitize(payload.message)
+        self.text = policy.normalized(self.raw)
+        self.answer = Answer(conversation_id=row.id, message="")
+        self.tools = Tools(self.settings, bearer, key, self.answer)
+        self.resuming = False
+        self.edit = False
+
+    def say(self, kind, message):
+        self.answer.response_type = kind
+        self.answer.message = message
+
+    def ask(self, question):
+        self.answer.clarification = question
+        self.say("CLARIFICATION", question)
+
+    def load(self, state):
+        return {"memory": Memory.model_validate(self.row.state or {})}
+
+    async def understand(self, state):
+        m = state["memory"]
+        if self.text in policy.APPROVE:
+            if not m.pending and m.resume and m.resume.action == "search":
+                return {"route": "merge", "intent": m.resume}
+            return {"route": "approval"}
+        if self.text in policy.DENY:
+            checkout.invalidate(m, "CANCELLED")
+            m.resume = None
+            self.say("TEXT", "Okay, I won’t proceed.")
+            return {"route": "render", "memory": m}
+        self.edit = bool(m.pending)
+        checkout.invalidate(m)
+        try:
+            i = literal(self.text) or await self.model(
+                self.settings, self.raw, m, self.answer.usage
+            )
+            i = policy.parse_literals(self.text, Intent.model_validate(i))
+            return {"route": "merge", "intent": i, "memory": m}
+        except ModelFailure as exc:
+            self.say("ERROR", str(exc))
+            return {"route": "render", "memory": m}
+        except (ValidationError, ValueError):
+            self.say("ERROR", "I couldn’t interpret that safely. Please try again.")
+            return {"route": "render", "memory": m}
+
+    def merge(self, state):
+        m, i = state["memory"], state["intent"]
+        if (
+            m.resume
+            and (i.action == "reply" or i.ordinal and i.action in {"search", "chat"})
+            and (i.ordinal or i.query or i.quantity)
+        ):
+            previous = m.resume
+            i = previous.model_copy(
+                update={
+                    "ordinal": i.ordinal,
+                    "query": i.query or previous.query,
+                    "quantity": i.quantity or previous.quantity,
+                }
+            )
+            self.resuming = True
+        m.resume = None
+        m.intent, m.language = i.action, i.language
+        try:
+            m.preferences = policy.merge(m.preferences, i, self.text)
+        except ValueError:
+            self.ask("What positive budget should I use?")
+        return {"memory": m, "intent": i}
+
+    def resolve(self, state):
+        m, i = state["memory"], state["intent"]
+        if self.answer.message:
+            return {"route": "render"}
+        if i.ordinal and i.action == "add" and i.ordinal > len(m.results):
+            self.ask("Which dish should I look up?")
+        elif i.action == "reply":
+            self.ask("Which dish or cart item do you mean?")
+        elif i.action == "reject":
+            checkout.invalidate(m, "CANCELLED")
+            self.say("TEXT", "I won’t place an order.")
+        elif i.action == "chat":
+            self.say(
+                "TEXT",
+                "Namaste! Kya khana chahenge?"
+                if i.language == "hinglish"
+                else "I can find food, manage your cart or track an order.",
+            )
+        elif re.search(
+            r"\b(?:veg|vegetarian)\b.*\b(?:chicken|mutton|beef)\b", self.text
+        ):
+            self.ask("Would you like a vegetarian alternative?")
+        return {"route": "render" if self.answer.message else "plan", "memory": m}
+
+    def plan(self, state):
+        i = state["intent"]
+        if not self.resuming and not policy.permitted(i.action, self.text):
+            self.ask("What would you like me to do with your cart or order?")
+            return {"route": "render"}
+        return {"route": "approval" if i.action == "checkout" else "execute"}
+
+    async def run_tools(self, state, approval=False):
+        m = state["memory"]
+        try:
+            async with self.tools.stack:
+                try:
+                    if approval:
+                        if self.text in policy.APPROVE:
+                            await checkout.approve(self, m)
+                        else:
+                            await checkout.preview(self, m)
+                    else:
+                        i = state["intent"]
+                        await actions.execute(self, m, i)
+                        if (
+                            self.edit
+                            and self.answer.response_type == "CART_UPDATED"
+                            and m.cart["items"]
+                        ):
+                            await checkout.preview(self, m)
+                except ToolFailure as err:
+                    if err.code == "CART_VERSION_CONFLICT":
+                        self.answer.cart = await actions.cart_view(self, m)
+                    if err.code == "BUDGET_EXCEEDED":
+                        m.resume = Intent(action="search", cheaper=bool(m.results))
+                    self.failure(err)
+        except Exception:  # noqa: BLE001
+            if not self.answer.message:
+                self.failure(ToolFailure("MCP_FAILURE"))
+        return {"memory": m}
+
+    async def approval(self, state):
+        return await self.run_tools(state, True)
+
+    def failure(self, err):
+        if err.code == "BUDGET_EXCEEDED":
+            over = err.details.get("amount_exceeded")
+            self.ask(
+                f"That would exceed your budget by ₹{over}. Would you like a cheaper option?"
+            )
+            return
+        messages = {
+            "ALLERGEN_CONFLICT": "That dish conflicts with an excluded allergen. Try another matching dish.",
+            "DIET_CONFLICT": "That item conflicts with your dietary requirements. Try another match.",
+            "RESTAURANT_CLOSED": "That restaurant is closed. Try another open restaurant.",
+            "CART_VERSION_CONFLICT": "Your cart changed. Review the refreshed cart before trying again.",
+            "TOOL_LIMIT": "I reached the action limit. Please check your cart before continuing.",
+            "EMPTY_CART": "Add a dish before checkout.",
+            "ETA_EXCEEDED": "This would miss your deadline. Try a faster option.",
+            "BUDGET_AUTHORIZATION_REQUIRED": "Your saved budget is lower. Choose a cheaper option.",
+            "ORDER_NOT_CANCELLABLE": "This order can no longer be cancelled.",
+        }
+        self.say(
+            "ERROR",
+            messages.get(
+                err.code,
+                "I couldn’t verify that action. Check your cart or orders before retrying.",
+            ),
+        )
+
+    def validate(self, state):
+        if not self.answer.message:
+            self.failure(ToolFailure("INVALID_RESULT"))
+        return {"memory": state["memory"]}
+
+    def render(self, state):
+        m = state["memory"]
+        m.clarification = self.answer.clarification
+        self.answer.pending_action = m.phase if m.pending else None
+        for entry in self.answer.tool_trace:
+            if entry["success"]:
+                m.last_results[entry["tool"]] = entry["result"]
+        return {"memory": m}
+
+    async def persist(self, state):
+        self.row.state = state["memory"].model_dump(mode="json")
+        self.row.updated_at = datetime.now(UTC)
+        await self.db.flush()
+        self.answer.usage.latency_ms = round((perf_counter() - self.start) * 1000, 2)
+        self.db.add_all(
+            [
+                Message(
+                    conversation_id=self.row.id,
+                    role="user",
+                    content=self.raw,
+                    created_at=self.arrived,
+                ),
+                Message(
+                    conversation_id=self.row.id,
+                    role="assistant",
+                    content=self.answer.message,
+                    created_at=self.row.updated_at,
+                    tool_metadata={
+                        "key": self.key,
+                        "answer": self.answer.model_dump(mode="json"),
+                    },
+                ),
+            ]
+        )
+        await self.db.flush()
+        return {"route": "done"}
+
+    async def run(self):
+        graph = StateGraph(State)
+        for name in (
+            "load",
+            "understand",
+            "merge",
+            "resolve",
+            "plan",
+            "approval",
+            "validate",
+            "render",
+            "persist",
+        ):
+            graph.add_node(name, getattr(self, name))
+        graph.add_node("execute", self.run_tools)
+        graph.add_edge(START, "load")
+        graph.add_edge("load", "understand")
+        graph.add_edge("merge", "resolve")
+        for name in ("understand", "resolve", "plan"):
+            graph.add_conditional_edges(name, lambda state: state["route"])
+        for name in ("execute", "approval"):
+            graph.add_edge(name, "validate")
+        graph.add_edge("validate", "render")
+        graph.add_edge("render", "persist")
+        graph.add_edge("persist", END)
+        if self.settings.agent_iteration_limit < 10:
+            self.say("ERROR", "The configured workflow limit is too low.")
+            await self.persist(self.load({}))
+        else:
+            with tracing_context(enabled=False):
+                await graph.compile().ainvoke(
+                    {"route": "load"},
+                    {"recursion_limit": self.settings.agent_iteration_limit},
+                )
+        return self.answer

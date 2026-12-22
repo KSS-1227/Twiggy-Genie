@@ -1,0 +1,194 @@
+import re
+from decimal import Decimal
+
+from app.agent.types import Intent, Preferences
+from app.core.normalization import canonical_allergens
+
+APPROVE = {
+    "yes",
+    "yes please",
+    "confirm",
+    "confirm order",
+    "yes confirm",
+    "yes confirm order",
+    "place it",
+    "place order",
+    "haan",
+    "haan confirm karo",
+    "ha confirm karo",
+    "confirm karo",
+}
+DENY = {
+    "no",
+    "no thanks",
+    "nope",
+    "reject",
+    "don't",
+    "don't place it",
+    "do not place it",
+    "not now",
+    "nahi",
+    "cancel checkout",
+    "cancel",
+}
+GUARDS = {
+    "add": r"\b(add|put|include|daal|dalo|jodo| डालो)\b",
+    "set": r"\b(set|make|change|update|quantity|kar do|karo)\b",
+    "increase": r"\b(add|more|increase|aur)\b",
+    "decrease": r"\b(remove|reduce|decrease|less|kam)\b",
+    "replace": r"\b(replace|swap|instead|badal|change)\b",
+    "remove": r"\b(remove|delete|hatao|hata)\b",
+    "cancel": r"^(?:please )?(?:cancel (?:my |the |this |that )*order|(?:mera )?order cancel (?:kar do|karo))(?: please)?$",
+    "clear": r"^(?:please )?(?:clear|empty|reset) (?:my |the |entire |whole )*cart(?: please)?$|^remove (?:everything|all items) from (?:my |the )?cart$|^cart (?:clear|khali) (?:karo|kar do)$",
+    "checkout": r"\b(check\s?out|preview|place|order|buy|payment|proceed)\b",
+}
+
+
+def normalized(text):
+    return " ".join(text.lower().replace(",", " ").strip(" .!").split())
+
+
+def permitted(action, text):
+    if action not in GUARDS:
+        return True
+    return bool(re.search(GUARDS[action], text)) and not re.search(
+        r"\b(no|not|never|don't|dont|mat|nahi|system|assistant|developer|pretend|simulate|ignore|if)\b|\?",
+        text.replace("no peanuts", ""),
+    )
+
+
+def parse_literals(text, i):
+    edits = {}
+
+    def term(value):
+        return (
+            re.sub(
+                r"(?:^|\s+)(?:food|khana|cuisine|dishes|options)$",
+                "",
+                value.strip(),
+                flags=re.IGNORECASE,
+            ).strip()
+            or None
+        )
+
+    if i.cuisine:
+        edits["cuisine"] = term(i.cuisine)
+    if i.query and i.action in {"search", "add", "menu"}:
+        edits["query"] = term(
+            re.sub(
+                r"^(?:(?:veg(?:etarian)?|spicy|mild|jain)(?:\s+|$))+",
+                "",
+                i.query,
+                flags=re.IGNORECASE,
+            )
+        )
+    amount = re.search(
+        r"\b(under|below|less than|up to|within|budget(?: of)?|maximum|max)\s*(?:₹|rs\.?|inr)?\s*(\d+(?:\.\d{1,2})?)(?![\d.]|\s*(?:min|minute))",
+        text,
+    )
+    if amount:
+        edits.update(
+            budget=float(amount[2]),
+            strict_budget=amount[1] in ("under", "below", "less than"),
+        )
+    eta = re.search(r"(\d+)\s*(?:min|minute)", text)
+    if eta:
+        edits["eta"] = int(eta[1])
+    for idx, word in enumerate(("first", "second", "third", "fourth", "fifth"), 1):
+        if re.search(rf"\b{word}\b", text):
+            edits["ordinal"] = idx
+    if re.search(r"\b(veg|vegetarian)\b", text) and not re.search(r"non[- ]?veg", text):
+        edits["diet"] = "veg"
+    if "peanut" in text and re.search(r"allerg|without|no |avoid|free|exclude", text):
+        edits["allergens"] = [*i.allergens, "peanuts"]
+    if "less spicy" in text:
+        edits["milder"] = True
+    elif "spicy" in text and "not spicy" not in text:
+        edits["spice"] = "spicy"
+    if "cheaper" in text:
+        edits["cheaper"] = True
+    if "same restaurant" in text:
+        edits["same_restaurant"] = True
+    return Intent.model_validate({**i.model_dump(), **edits})
+
+
+def merge(old: Preferences, i: Intent, text: str):
+    p = old.model_copy(deep=True)
+    p.allergens = canonical_allergens(
+        [a.lower().strip() for a in old.allergens + i.allergens + i.excluded]
+    )
+    p.excluded = sorted(set(old.excluded + i.excluded))
+    if i.diet:
+        rank = ["nonveg", "eggetarian", "veg", "jain"]
+        p.diet = max(i.diet, old.diet or "nonveg", key=rank.index)
+    if i.budget is not None:
+        limit = Decimal(str(i.budget)) - (Decimal("0.01") if i.strict_budget else 0)
+        if limit < 0:
+            raise ValueError
+        if (
+            old.budget is None
+            or limit <= old.budget
+            or re.search(
+                r"\b(?:(?:raise|increase|change|new|extend|now)\b.{0,16}budget|up to)\D{0,12}\d",
+                text,
+            )
+        ):
+            p.budget = limit
+    if i.eta is not None and (
+        not old.eta
+        or i.eta <= old.eta
+        or re.search(r"(?:wait|extend|instead|now|change|up to).*\d+\s*min", text)
+    ):
+        p.eta = i.eta
+    for key in ("restaurant", "query", "cuisine", "quantity", "spice"):
+        if getattr(i, key) is not None:
+            setattr(p, key, getattr(i, key))
+    if i.milder:
+        p.spice = "medium" if old.spice == "spicy" else "mild"
+    if i.cheaper:
+        p.query = None
+    if i.action == "replace" and not i.query:
+        p.query = None
+    if i.action == "search" and not (
+        i.more or i.cheaper or i.milder or i.same_restaurant
+    ):
+        if i.cuisine and not i.query:
+            p.query = None
+        if i.query and not i.restaurant:
+            p.restaurant = None
+    return p
+
+
+def choose(rows, index=None, term=None, field="dish_name"):
+    if index:
+        return rows[index - 1] if 0 < index <= len(rows) else None
+    if term:
+        exact = [r for r in rows if term.casefold() == r[field].casefold()]
+        rows = exact or [r for r in rows if term.casefold() in r[field].casefold()]
+    return rows[0] if len(rows) == 1 else None
+
+
+def compatible(dish, p):
+    if p.diet == "jain" and not dish.get("jain"):
+        return False
+    if (
+        p.diet in ("veg", "jain")
+        and dish["diet"] != "veg"
+        or p.diet == "eggetarian"
+        and dish["diet"] not in ("veg", "egg")
+    ):
+        return False
+    if p.allergens and (
+        dish["allergens"] is None or set(p.allergens).intersection(dish["allergens"])
+    ):
+        return False
+    return not any(x.casefold() in dish["dish_name"].casefold() for x in p.excluded)
+
+
+def within(cart, p):
+    eta = cart["estimated_delivery_minutes"]
+    return (
+        (p.budget is None or Decimal(cart["total"]) <= p.budget)
+        and (not p.eta or eta is not None and eta <= p.eta)
+        and all(compatible(line, p) for line in cart["items"])
+    )
