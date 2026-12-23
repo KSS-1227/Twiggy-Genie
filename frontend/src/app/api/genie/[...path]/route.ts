@@ -106,4 +106,6 @@ async function handle(
   }
   return out;
 }
-export { handle as GET, handle as POST, handle as PATCH, handle as DELETE };
+export const maxDuration = 60;
+export { handle as PUT, handle as GET, handle as POST, handle as PATCH, handle as DELETE };
+

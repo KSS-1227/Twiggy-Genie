@@ -174,6 +174,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                 "/api/restaurants",
                 "/api/dishes",
                 "/api/cart",
+                "/api/groups",
                 "/api/orders",
                 "/api/chat",
                 "/api/conversations",
@@ -198,7 +199,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     api.add_middleware(
         CORSMiddleware,
         allow_origins=settings.origins,
-        allow_methods=["GET", "POST", "PATCH", "DELETE"],
+        allow_methods=["GET", "POST", "PUT", "PATCH", "DELETE"],
         allow_headers=[
             "X-Request-ID",
             "Authorization",
@@ -220,3 +221,4 @@ if __name__ == "__main__":
 
     config = app.state.settings
     uvicorn.run(app, host=config.host, port=config.port, access_log=False)
+
