@@ -15,4 +15,4 @@ All mandatory and bonus features have been implemented and deployed.
 | G3 | Preference memory from past orders | Completed |
 | Bonus | Voice input and output, Hinglish, time-based recommendations and optional group ordering | Completed |
 
-See [architecture](../ARCHITECTURE.md) for exact reserved contracts and [build log](BUILD_LOG.md) for verified work.
+See [architecture](../ARCHITECTURE.md) for detailed system design.

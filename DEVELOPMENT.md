@@ -38,4 +38,4 @@ Return safe error.code, error.message and request_id for REST failures. Preserve
 
 ## Next phases
 
-Follow [the architecture](ARCHITECTURE.md). Test isolation and race conditions before enabling writes. Avoid network dependencies in routine tests. Update requirements and the build log with real outcomes. Keep credentials out of frontend builds, test fixtures and CI. Never derive official data columns from guesses.
+Follow [the architecture](ARCHITECTURE.md). Test isolation and race conditions before enabling writes. Avoid network dependencies in routine tests. Update requirements with real outcomes. Keep credentials out of frontend builds, test fixtures and CI. Never derive official data columns from guesses.
