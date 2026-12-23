@@ -1,5 +1,7 @@
 # Development log
 
+**Note:** This log covers Phase 1 foundation work. All subsequent phases (authentication, commerce, MCP, agent, group ordering, voice interface) have been completed and deployed to production. See [REQUIREMENTS.md](REQUIREMENTS.md) for current implementation status.
+
 ## Phase 1 · Foundation
 
 **Changes made** — Initialized a new local repository, API and database infrastructure, status page, tests, locks, Docker setup, CI and documentation.
