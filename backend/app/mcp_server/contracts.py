@@ -34,7 +34,7 @@ class Filters(Input):
 
 
 class Menu(Filters):
-    restaurant_id: UUID
+    restaurant_id: UUID | Annotated[str, Field(pattern=r"^R[0-9]{3}$")]
 
 
 class Dish(DishResult):
@@ -66,7 +66,7 @@ class Constraints(Change):
 
 
 class Add(Constraints):
-    dish_id: UUID
+    dish_id: UUID | Annotated[str, Field(pattern=r"^D[0-9]{4}$")]
     quantity: Quantity = 1
 
 
@@ -75,7 +75,7 @@ class Update(Constraints, Item):
 
 
 class Replace(Constraints, Item):
-    dish_id: UUID
+    dish_id: UUID | Annotated[str, Field(pattern=r"^D[0-9]{4}$")]
     quantity: Quantity | None = None
 
 
@@ -98,8 +98,8 @@ class History(Input):
 
 DESCRIPTIONS = {
     "query": "Search restaurant and dish names.",
-    "restaurant_id": "Restaurant UUID from search_restaurants.",
-    "dish_id": "Dish UUID from search_restaurants or get_menu.",
+    "restaurant_id": "Restaurant UUID or official restaurant code such as R001.",
+    "dish_id": "Dish UUID or official dish code such as D0001.",
     "item_id": "Cart line UUID from view_cart.",
     "order_id": "Order UUID from placement or history.",
     "confirmation_id": "Single-use checkout credential from preview_order, valid until expires_at.",

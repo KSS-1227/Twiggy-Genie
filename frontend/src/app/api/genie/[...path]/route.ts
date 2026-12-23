@@ -26,7 +26,7 @@ async function handle(
 ) {
   const path = (await params).path.join("/");
   if (
-    !/^(auth\/(login|signup|logout)|profile|addresses(?:\/[\da-f-]+)?|cart(?:\/items(?:\/[\da-f-]+)?)?|chat|conversations(?:\/[\da-f-]+(?:\/messages)?)?|restaurants(?:\/[\da-f-]+\/menu)?|orders(?:\/[\da-f-]+(?:\/cancel)?)?)$/.test(
+    !/^(auth\/(login|signup|logout)|groups(?:\/join|\/[\da-f-]+(?:\/(?:invite|transfer|items\/[\da-f-]+))?)?|profile|addresses(?:\/[\da-f-]+)?|cart(?:\/items(?:\/[\da-f-]+)?)?|chat(?:\/stream)?|conversations(?:\/[\da-f-]+(?:\/messages)?)?|restaurants(?:\/[\da-f-]+\/menu)?|orders(?:\/[\da-f-]+(?:\/(?:events|cancel))?)?)$/.test(
       path,
     ) ||
     (path === "orders" && req.method !== "GET")
@@ -46,11 +46,15 @@ async function handle(
       body: body || undefined,
       headers: {
         "Content-Type": "application/json",
+        ...(req.headers.has("last-event-id")
+          ? { "Last-Event-ID": req.headers.get("last-event-id")! }
+          : {}),
         ...(token ? { Authorization: "Bearer " + token } : {}),
         ...(req.headers.has("idempotency-key")
           ? { "Idempotency-Key": req.headers.get("idempotency-key")! }
           : {}),
       },
+      signal: req.signal,
       redirect: "error",
       cache: "no-store",
     });
@@ -61,21 +65,28 @@ async function handle(
     session = await refresh(key);
     if (session) r = await send(session.access_token);
   }
-  const data = r.status === 204 ? null : await r.json();
+  const streaming =
+    r.ok && r.headers.get("content-type")?.startsWith("text/event-stream");
+  const data = streaming || r.status === 204 ? null : await r.json();
   if (auth && r.ok && data.access_token) session = data;
   const out = new NextResponse(
-    r.status === 204
-      ? null
-      : JSON.stringify(
-          auth && r.ok
-            ? { verification_required: data.verification_required }
-            : data,
-        ),
+    streaming
+      ? r.body
+      : r.status === 204
+        ? null
+        : JSON.stringify(
+            auth && r.ok
+              ? { verification_required: data.verification_required }
+              : data,
+          ),
     {
       status: r.status,
       headers: {
         "Content-Type": "application/json",
         "Cache-Control": "no-store",
+        ...(streaming
+          ? { "Content-Type": "text/event-stream", "X-Accel-Buffering": "no" }
+          : {}),
       },
     },
   );

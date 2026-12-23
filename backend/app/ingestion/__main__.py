@@ -36,13 +36,18 @@ async def run(args):
     target = postgres_url(settings.database_url)
     if getattr(args, "replace_synthetic", False) and (
         settings.app_env != "development"
-        or target.host not in {"localhost", "127.0.0.1", "::1"}
-        or target.query
-        or target.database not in {"twiggy", "twiggy_dev", "twiggy_test"}
+        or (
+            (
+                target.host not in {"localhost", "127.0.0.1", "::1"}
+                or target.query
+                or target.database not in {"twiggy", "twiggy_dev", "twiggy_test"}
+            )
+            and not args.configured_development
+        )
         or data.source != "official"
     ):
         raise ValueError(
-            "Replacement requires development, a local Twiggy database and official input"
+            "Replacement requires development, official input and an allowed or explicitly configured database"
         )
     engine = create_engine(settings.database_url)
     try:
@@ -80,6 +85,11 @@ def main():
             help="CSV list and object fields use JSON encoding. Blank means unknown.",
         )
         if name == "import":
+            cmd.add_argument(
+                "--configured-development",
+                action="store_true",
+                help="Allow explicit synthetic retirement in the configured remote development database",
+            )
             cmd.add_argument(
                 "--dry-run",
                 action="store_true",

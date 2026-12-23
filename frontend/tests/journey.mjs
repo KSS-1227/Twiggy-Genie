@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { mkdir } from "node:fs/promises";
 import { chromium } from "playwright-core";
-const base = "http://127.0.0.1:3109",
+const base = process.env.TEST_FRONTEND_URL || "http://127.0.0.1:3109",
   screens = process.env.SCREENSHOT_DIR;
 const browser = await chromium.launch({
   executablePath:
@@ -56,9 +56,20 @@ try {
     if (screens)
       await page.screenshot({ path: screens + "/workspace-" + width + ".png" });
   }
-  await page.getByLabel("Toggle navigation").click();
-  await page.getByRole("button", { name: "Explore food" }).click();
+  const start = Date.now();
+  await page.getByLabel("Message Genie").fill("Find vegetarian rice under 900");
+  await page.getByLabel("Send message").click();
+  await page
+    .getByText("Understanding your request…", { exact: true })
+    .first()
+    .waitFor();
+  const progress = Date.now() - start;
   await page.getByRole("button", { name: "Add", exact: true }).first().click();
+  console.log(
+    "Discovery progress and recommendation latency (ms)",
+    progress,
+    Date.now() - start,
+  );
   await page.locator(".cartToggle").click();
   await page.getByLabel("Increase quantity").click();
   await page.locator(".line").getByText("× 2", { exact: false }).waitFor();
@@ -70,10 +81,13 @@ try {
   );
   if (screens) await page.screenshot({ path: screens + "/checkout.png" });
   await page.getByRole("button", { name: "Confirm simulated order" }).click();
+  await page
+    .getByText("Your order has been delivered.", { exact: true })
+    .waitFor({ timeout: 150000 });
   await page.getByRole("button", { name: "Track order" }).click();
   await page.getByRole("heading", { name: "My orders" }).waitFor();
   await page
-    .getByText(/PLACED|ACCEPTED/)
+    .getByText(/DELIVERED/)
     .first()
     .waitFor();
   assert.deepEqual(errors, []);

@@ -120,6 +120,8 @@ class DishRecord(Entry):
 
 class Intent(Record):
     text: Identifier
+    profile: dict | None = None
+    expect: dict | None = None
 
 
 class Dataset(BaseModel):

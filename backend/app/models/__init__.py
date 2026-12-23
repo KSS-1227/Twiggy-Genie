@@ -318,3 +318,11 @@ class Message(Entity):
     __table_args__ = (
         sa.Index("conversation_timeline", "conversation_id", "created_at"),
     )
+
+class GroupCart(Entity):
+    __tablename__ = "group_carts"
+    host_id: Mapped[UUID] = ref("users")
+    invite_digest: Mapped[bytes | None] = col(unique=True)
+    version: Mapped[int] = col(sa.BigInteger)
+    closed: Mapped[bool]
+    members: Mapped[dict] = col(JSONB)

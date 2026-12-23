@@ -86,6 +86,14 @@ async def discover(turn, m, i, rid=None):
 
 def recommend(turn, m):
     for dish in m.results:
+        if m.language == "hinglish":
+            reason = f"{dish['restaurant_name']} ka {dish['dish_name']} ₹{dish['price']} ka hai"
+            if dish["eta_minutes"] is not None:
+                reason += (
+                    f", delivery mein lagbhag {dish['eta_minutes']} minute lagenge"
+                )
+            turn.answer.recommendations.append({**dish, "reason": reason + "."})
+            continue
         reason = (
             f"{dish['dish_name']} at {dish['restaurant_name']} costs ₹{dish['price']}"
         )

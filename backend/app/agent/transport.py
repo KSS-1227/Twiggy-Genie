@@ -128,6 +128,9 @@ class Tools:
             "result": "MCP_FAILURE",
         }
         self.answer.tool_trace.append(trace)
+        from app.api.events import emit
+
+        emit("tool_started", {"tool": name, "arguments": trace["arguments"]})
         self.answer.usage.tool_calls += 1
         try:
             async with asyncio.timeout(self.settings.agent_tool_timeout):
@@ -161,3 +164,4 @@ class Tools:
             raise ToolFailure("MCP_FAILURE") from exc
         finally:
             trace["duration_ms"] = round((perf_counter() - start) * 1000, 2)
+            emit("tool_completed" if trace["success"] else "tool_failed", trace)

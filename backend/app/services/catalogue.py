@@ -150,6 +150,7 @@ def candidates(q, policy, spending, trips, did):
     stmt = (
         sa.select(
             R.id.label("restaurant_id"),
+            R.external_id.label("restaurant_external_id"),
             R.name.label("restaurant_name"),
             R.city,
             R.cuisines,
@@ -158,6 +159,7 @@ def candidates(q, policy, spending, trips, did):
             trip.c.distance,
             trip.c.travel,
             D.id.label("dish_id"),
+            D.external_id.label("dish_external_id"),
             D.name.label("dish_name"),
             D.category,
             D.cuisine,
@@ -262,6 +264,8 @@ def present(row, location, q, limit, menu):
         else q.max_eta_minutes - row.eta,
     )
     dish = DishResult(
+        dish_external_id=row.dish_external_id,
+        restaurant_external_id=row.restaurant_external_id,
         dish_id=row.dish_id,
         restaurant_id=row.restaurant_id,
         restaurant_name=row.restaurant_name,
@@ -284,6 +288,7 @@ def present(row, location, q, limit, menu):
     if menu:
         return dish
     return RestaurantResult(
+        restaurant_external_id=row.restaurant_external_id,
         restaurant_id=row.restaurant_id,
         name=row.restaurant_name,
         city=row.city,

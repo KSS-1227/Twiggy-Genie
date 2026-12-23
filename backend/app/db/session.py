@@ -1,4 +1,5 @@
 from collections.abc import AsyncIterator
+from urllib.parse import quote
 
 from fastapi import HTTPException, Request
 from pydantic import SecretStr
@@ -14,7 +15,18 @@ class Base(DeclarativeBase):
 
 def postgres_url(secret: SecretStr) -> URL:
     try:
-        url = make_url(secret.get_secret_value())
+        raw = secret.get_secret_value()
+        scheme, sep, rest = raw.partition("://")
+        credentials, at, target = rest.rpartition("@")
+        if sep and at and "@" in credentials and "@" not in rest.partition("/")[2]:
+            raw = (
+                scheme
+                + sep
+                + credentials.replace("@", quote("@", safe=""))
+                + at
+                + target
+            )
+        url = make_url(raw)
         if (
             url.drivername in ("postgresql", "postgresql+asyncpg")
             and url.host

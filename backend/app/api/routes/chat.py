@@ -1,11 +1,14 @@
+import asyncio
 import hashlib
 from uuid import UUID, uuid4
 
 import sqlalchemy as sa
 from fastapi import APIRouter, HTTPException, Query, Request, Response
+from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.agent.types import Answer, Chat
 from app.agent.workflow import Turn
+from app.api.events import emit, frame, queued, reserve, response, sink
 from app.models import Conversation, Message
 from app.services.identity import DB, Bearer, Current
 
@@ -134,4 +137,63 @@ async def chat(
         if row is None:
             row = Conversation(id=uuid4(), user_id=uid, state={})
             db.add(row)
+        emit("conversation_started", {"conversation_id": str(row.id)})
         return await Turn(request, row, uid, token, key, payload, db, arrived).run()
+
+
+@router.post("/chat/stream")
+async def stream_chat(
+    payload: Chat, request: Request, user: Current, token: Bearer, db: DB
+):
+    release = reserve(request.app, user.user_id)
+    queue = asyncio.Queue()
+    seq = 0
+
+    def publish(kind, data):
+        nonlocal seq
+        seq += 1
+        queue.put_nowait(frame(f"{payload.client_message_id}:{seq}", kind, data))
+
+    async def produce():
+        context = sink.set(publish)
+        try:
+            async with AsyncSession(
+                request.app.state.engine, expire_on_commit=False
+            ) as session:
+                answer = await chat(payload, request, user, token, session)
+            data = answer.model_dump(mode="json")
+            if seq == 0:
+                publish(
+                    "conversation_started",
+                    {"conversation_id": str(answer.conversation_id)},
+                )
+            for field, event in [
+                ("recommendations", "recommendations"),
+                ("cart", "cart_updated"),
+                ("order_preview", "order_preview"),
+                ("clarification", "clarification"),
+            ]:
+                if data.get(field):
+                    publish(event, data[field])
+            if answer.response_type == "ORDER_PLACED":
+                publish("order_created", data["order_status"])
+            publish("text_delta", {"text": answer.message})
+            publish("completed", data)
+        except Exception:  # noqa: BLE001 - keep internal errors out of stream
+            publish(
+                "error",
+                {
+                    "message": "Could not complete the request. Retry with the same message ID."
+                },
+            )
+        finally:
+            sink.reset(context)
+            queue.put_nowait(None)
+            release()
+
+    # Finish a started transaction even when the HTTP reader disconnects.
+    task = asyncio.create_task(produce())
+    tasks = request.app.state.stream_tasks
+    tasks.add(task)
+    task.add_done_callback(tasks.discard)
+    return response(queued(queue))

@@ -41,6 +41,52 @@ def map_row(row, model, is_csv):
     if not isinstance(row, dict):
         raise TypeError("Expected object")
     data = dict(row)
+    if "id" in data and "external_id" not in data:
+        common = {"external_id": data.pop("id"), "source": "official"}
+        if model is Intent:
+            return model.model_validate({**data, **common})
+        if model is RestaurantRecord:
+            start, end = data.pop("open_hours").split("-")
+            return model.model_validate(
+                {
+                    **common,
+                    "name": data["name"],
+                    "city": data["city"],
+                    "description": data["description"],
+                    "rating": data["rating"],
+                    "latitude": data["lat"],
+                    "longitude": data["lng"],
+                    "available": data["is_open"],
+                    "cuisines": [data["cuisine"]],
+                    "hours": {"open": start, "close": end},
+                }
+            )
+        allergens = data.get("allergens")
+        if is_csv and "allergens" in data:
+            allergens = allergens.split(";") if allergens else []
+        return model.model_validate(
+            {
+                **common,
+                "restaurant_external_id": data["restaurant_id"],
+                "name": data["name"],
+                "rating": data["rating"],
+                "price_paise": to_paise(data["price"]),
+                "category": "Unspecified",
+                "prep_minutes": int(data["prep_minutes"]),
+                "available": True,
+                "allergens": allergens,
+                "diet": data["veg_type"],
+                "jain": data["jain_friendly"],
+                "spice": {
+                    0: "mild",
+                    1: "mild",
+                    2: "mild",
+                    3: "medium",
+                    4: "spicy",
+                    5: "spicy",
+                }[int(data["spice_level"])],
+            }
+        )
     if is_csv:
         for name in ("allergens", "cuisines", "hours"):
             if data.get(name) is not None:

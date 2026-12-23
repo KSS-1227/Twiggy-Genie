@@ -422,3 +422,148 @@ progress {
     scroll-behavior: auto !important;
   }
 }
+
+.groupPage {
+  max-width: 760px;
+  margin-inline: auto;
+}
+.groupActions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+.groupActions button {
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  padding: 8px 12px;
+  background: white;
+}
+.groupActions input {
+  min-width: 0;
+  flex: 1 1 230px;
+}
+.groupParticipant {
+  margin: 12px 0;
+  padding: 16px;
+  background: white;
+  border: 1px solid var(--line);
+  border-radius: 14px;
+}
+.groupParticipant h2 {
+  margin: 0 0 8px;
+  font-size: 1rem;
+}
+.groupParticipant p {
+  margin-bottom: 0;
+}
+.groupLine,
+.groupTotal,
+.checkoutTotal {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px;
+  padding-block: 8px;
+}
+.groupTotal,
+.checkoutTotal {
+  border-top: 1px solid var(--line);
+  font-size: 1.125rem;
+}
+.groupTotal strong,
+.checkoutTotal span {
+  color: var(--orange);
+}
+.emptyBag {
+  display: inline-grid;
+  place-items: center;
+  width: 76px;
+  height: 76px;
+  border-radius: 24px;
+  background: #fff0de;
+}
+.dietIndicator {
+  padding: 4px 9px;
+  border-radius: 20px;
+  background: #fff0de;
+  color: #7c381b;
+}
+.welcome .prompts button {
+  border: 1px solid #e9c9af;
+  background: white;
+  text-align: left;
+  border-radius: 14px;
+  padding: 12px 15px;
+}
+.composer > div {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px;
+}
+.composer button[aria-pressed="true"] {
+  background: #ffd8bd;
+  color: #772b11;
+}
+.composer small[role="status"] {
+  flex-basis: 100%;
+}
+.composer textarea {
+  flex: 1;
+  min-width: 0;
+}
+@media (max-width: 520px) {
+  .composer {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    margin-inline: 10px;
+  }
+  .composer > div {
+    grid-column: 1 / -1;
+  }
+  .cart-open .basket {
+    max-height: 85dvh;
+    overflow-y: auto;
+  }
+  .workspace header {
+    flex-wrap: wrap;
+    gap: 6px;
+  }
+  .groupLine .groupActions {
+    flex-basis: 100%;
+  }
+}
+
+.foodPhoto {
+  margin: 0;
+  flex: 0 0 28%;
+  max-width: 154px;
+}
+.foodPhoto img {
+  display: block;
+  border-radius: 10px;
+  height: auto;
+}
+.foodPhoto figcaption {
+  color: var(--muted);
+  font-size: 0.68rem;
+  margin-top: 4px;
+}
+.foodIcon {
+  width: 44px;
+  height: 44px;
+  flex: 0 0 44px;
+  padding: 10px;
+  border-radius: 12px;
+  background: #fff0de;
+  color: #9c481d;
+}
+.food > div {
+  min-width: 0;
+  flex: 1;
+}
+.food h3 {
+  margin: 4px 0;
+}

@@ -93,6 +93,8 @@ class MatchDetails(BaseModel):
 
 
 class DishResult(BaseModel):
+    dish_external_id: str | None = None
+    restaurant_external_id: str | None = None
     dish_id: UUID
     restaurant_id: UUID
     restaurant_name: str
@@ -116,6 +118,7 @@ class DishResult(BaseModel):
 
 
 class RestaurantResult(BaseModel):
+    restaurant_external_id: str | None = None
     restaurant_id: UUID
     name: str
     city: str

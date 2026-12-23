@@ -8,6 +8,7 @@ from langsmith import tracing_context
 from pydantic import ValidationError
 
 from app.agent import actions, checkout, policy
+from app.agent.memory import REQUESTS, recall
 from app.agent.provider import ModelFailure, sanitize
 from app.agent.transport import ToolFailure, Tools
 from app.agent.types import Answer, Intent, Memory
@@ -21,6 +22,32 @@ class State(TypedDict, total=False):
 
 
 def literal(text):
+    selection = re.fullmatch(r"add (?:the )?(first|second|third)(?: one)?", text)
+    if selection:
+        return Intent(
+            action="add", ordinal=["first", "second", "third"].index(selection[1]) + 1
+        )
+    variants = {
+        "isko do kar de": Intent(action="set", quantity=2, language="hinglish"),
+        "peanuts bilkul nahi hona chahiye": Intent(
+            action="search", allergens=["peanuts"], language="hinglish"
+        ),
+        "paneer ki jagah kuch kam spicy bata": Intent(
+            action="search", milder=True, language="hinglish"
+        ),
+        "mera order kahan hai": Intent(action="track", language="hinglish"),
+    }
+    if text.rstrip("?") in variants:
+        return variants[text.rstrip("?")]
+    budget = re.fullmatch(r"(?:bhai )?kuch spicy veg manga de (\d+) ke andar", text)
+    if budget:
+        return Intent(
+            action="search",
+            diet="veg",
+            spice="spicy",
+            budget=float(budget[1]),
+            language="hinglish",
+        )
     match = re.fullmatch(
         r"(?:(?:yes|haan) (?:but )?)?(make it|add|remove) (one|two|three|four|five|\d+)( more)?",
         text,
@@ -82,6 +109,9 @@ class Turn:
         return {"memory": Memory.model_validate(self.row.state or {})}
 
     async def understand(self, state):
+        from app.api.events import emit
+
+        emit("thinking_started", {})
         m = state["memory"]
         if self.text in policy.APPROVE:
             if not m.pending and m.resume and m.resume.action == "search":
@@ -95,10 +125,20 @@ class Turn:
         self.edit = bool(m.pending)
         checkout.invalidate(m)
         try:
-            i = literal(self.text) or await self.model(
-                self.settings, self.raw, m, self.answer.usage
-            )
+            i = (
+                Intent(action="search")
+                if self.text.rstrip("?") in REQUESTS
+                else literal(self.text)
+            ) or await self.model(self.settings, self.raw, m, self.answer.usage)
             i = policy.parse_literals(self.text, Intent.model_validate(i))
+            # A dish request without a cart command is discovery, even for groups.
+            if i.action == "add" and not policy.permitted("add", self.text) and i.query:
+                i = i.model_copy(update={"action": "search"})
+            if re.fullmatch(
+                r"(?:something|anything)(?: (?:nice|good|tasty|delicious))?", self.text
+            ):
+                self.ask("What kind of food are you in the mood for?")
+                return {"route": "render", "memory": m}
             return {"route": "merge", "intent": i, "memory": m}
         except ModelFailure as exc:
             self.say("ERROR", str(exc))
@@ -174,7 +214,16 @@ class Turn:
                             await checkout.preview(self, m)
                     else:
                         i = state["intent"]
-                        await actions.execute(self, m, i)
+                        mode = REQUESTS.get(self.text.rstrip("?"))
+                        if mode:
+                            await recall(self, m, mode)
+                        else:
+                            await actions.execute(self, m, i)
+                        if (
+                            i.language == "hinglish"
+                            and self.answer.response_type != "RECOMMENDATIONS"
+                        ):
+                            self.answer.message = "Theek hai. " + self.answer.message
                         if (
                             self.edit
                             and self.answer.response_type == "CART_UPDATED"

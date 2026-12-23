@@ -28,8 +28,10 @@ export const money = (n: string | number) =>
     style: "currency",
     currency: "INR",
     maximumFractionDigits: 2,
+    minimumFractionDigits: 0,
   }).format(Number(n));
 export type Dish = {
+  jain?: boolean;
   restaurant_id: string;
   dish_id: string;
   dish_name: string;
@@ -61,6 +63,7 @@ export type Cart = {
   validation_issues: { message: string }[];
 };
 export type Order = {
+  estimated_delivery_at?: string;
   order_id: string;
   reference: string;
   status: string;

@@ -1,3 +1,4 @@
+import Image from "next/image";
 import { Soup, Plus, Clock3 } from "lucide-react";
 import { Dish, money } from "../lib/commerce";
 export function Illustration({ large = false }: { large?: boolean }) {
@@ -56,12 +57,32 @@ export function Illustration({ large = false }: { large?: boolean }) {
 export function Food({ dish, add }: { dish: Dish; add: () => void }) {
   return (
     <article className="food">
-      <Illustration />
+      {dish.diet === "veg" &&
+      /(?:veg(?:etable)?|paneer) biryani/i.test(dish.dish_name) ? (
+        <figure className="foodPhoto">
+          <Image
+            src="/food/vegetable-biryani.webp"
+            width={154}
+            height={104}
+            alt="Representative vegetable biryani"
+          />
+          <figcaption>Representative photo</figcaption>
+        </figure>
+      ) : (
+        <Soup className="foodIcon" aria-hidden="true" />
+      )}
       <div>
         <small>{dish.restaurant_name}</small>
         <h3>{dish.dish_name}</h3>
         <p>
-          {dish.diet} · {money(dish.price)}{" "}
+          {(
+            {
+              veg: "Vegetarian",
+              nonveg: "Non-vegetarian",
+              egg: "Contains egg",
+            } as Record<string, string>
+          )[dish.diet] || dish.diet}
+          {dish.jain ? " · Jain" : ""} · <strong>{money(dish.price)}</strong>{" "}
           {dish.rating ? " · ★ " + dish.rating : ""}
         </p>
         {dish.eta_minutes && (
@@ -71,7 +92,10 @@ export function Food({ dish, add }: { dish: Dish; add: () => void }) {
         )}
         <details>
           <summary>Dietary details</summary>
-          {dish.spice} · {dish.allergens?.join(", ") || "No allergens listed"}
+          {dish.spice} ·{" "}
+          {dish.allergens == null
+            ? "Allergen information unavailable"
+            : dish.allergens.join(", ") || "No declared allergens"}
         </details>
         <button onClick={add}>
           <Plus size={15} /> Add

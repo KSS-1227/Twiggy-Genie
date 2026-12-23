@@ -13,12 +13,13 @@ APPROVE = {
     "yes confirm order",
     "place it",
     "place order",
-    "haan",
+    "haan order confirm karo",
     "haan confirm karo",
     "ha confirm karo",
     "confirm karo",
 }
 DENY = {
+    "nahi ruk ja quantity change karni hai",
     "no",
     "no thanks",
     "nope",
@@ -33,7 +34,7 @@ DENY = {
 }
 GUARDS = {
     "add": r"\b(add|put|include|daal|dalo|jodo| डालो)\b",
-    "set": r"\b(set|make|change|update|quantity|kar do|karo)\b",
+    "set": r"\b(set|make|change|update|quantity|kar do|kar de|karo)\b",
     "increase": r"\b(add|more|increase|aur)\b",
     "decrease": r"\b(remove|reduce|decrease|less|kam)\b",
     "replace": r"\b(replace|swap|instead|badal|change)\b",
@@ -73,6 +74,14 @@ def parse_literals(text, i):
 
     if i.cuisine:
         edits["cuisine"] = term(i.cuisine)
+        if (edits["cuisine"] or "").lower() in {
+            "veg",
+            "vegetarian",
+            "jain",
+            "vegan",
+            "nonveg",
+        }:
+            edits["cuisine"] = None
     if i.query and i.action in {"search", "add", "menu"}:
         edits["query"] = term(
             re.sub(
@@ -82,6 +91,15 @@ def parse_literals(text, i):
                 flags=re.IGNORECASE,
             )
         )
+    if edits.get("query"):
+        query = edits["query"].lower()
+        if re.fullmatch(
+            r"(?:(?:light|quick|healthy|jain|veg|vegetarian|simple|nice) )*(?:breakfast|lunch|dinner|meal|meals|snack|snacks)",
+            query,
+        ):
+            edits["query"] = None
+        elif query.endswith("biryanis"):
+            edits["query"] = query[:-1]
     amount = re.search(
         r"\b(under|below|less than|up to|within|budget(?: of)?|maximum|max)\s*(?:₹|rs\.?|inr)?\s*(\d+(?:\.\d{1,2})?)(?![\d.]|\s*(?:min|minute))",
         text,

@@ -18,7 +18,7 @@ from starlette.exceptions import HTTPException
 from starlette.routing import Route
 
 from app.agent.provider import understand
-from app.api.routes import account, auth, cart, catalogue, chat, orders
+from app.api.routes import account, auth, cart, catalogue, chat, groups, orders
 from app.api.routes.health import router
 from app.core.config import Settings
 from app.db.session import create_engine
@@ -80,6 +80,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         lifespan=lifespan,
     )
     api.state.settings = settings
+    api.state.stream_counts = {}
+    api.state.stream_tasks = set()
     api.state.intent_provider = understand
     api.include_router(chat.router)
     api.state.issuances = deque()
@@ -89,6 +91,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     api.include_router(catalogue.router)
     api.include_router(cart.router)
     api.include_router(orders.router)
+    api.include_router(groups.router)
     api.router.routes.append(
         Route(
             "/mcp",
@@ -107,6 +110,10 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         return error(
             request, exc.status, exc.code, MESSAGES[exc.code], details=exc.details
         )
+
+    @api.exception_handler(groups.GroupError)
+    async def group_error(request: Request, exc: groups.GroupError):
+        return error(request, exc.status, "GROUP_REQUEST_FAILED", str(exc))
 
     @api.exception_handler(HTTPException)
     async def http_error(request: Request, exc: HTTPException):

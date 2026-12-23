@@ -212,3 +212,51 @@ async def test_live(agent_backend):
             and (kind != "RECOMMENDATIONS" or bool(result["recommendations"]))
         )
     assert all(stats)
+
+
+@pytest.mark.usefixtures("agent_setup")
+async def test_stream_recovery(agent_backend):
+    http, engine, _ = agent_backend
+    await seed(engine)
+    c = Chat(http, await token(http))
+    await c("add rice", "CART_UPDATED")
+    await c("checkout", "ORDER_PREVIEW")
+    body = {
+        "conversation_id": c.cid,
+        "message": "yes",
+        "client_message_id": "stream-approval",
+    }
+    assert (await http.post("/api/chat/stream", json=body)).status_code == 401
+    async with http.stream(
+        "POST", "/api/chat/stream", headers=c.headers, json=body
+    ) as stream:
+        async for line in stream.aiter_lines():
+            if line == "event: tool_started":
+                break
+    for _ in range(30):
+        replay = await http.post("/api/chat/stream", headers=c.headers, json=body)
+        if "event: completed" in replay.text:
+            break
+        await asyncio.sleep(0.1)
+    events = [
+        (s.splitlines()[1], json.loads(s.splitlines()[2][6:]))
+        for s in replay.text.strip().split("\n\n")
+        if s.startswith("id:")
+    ]
+    assert events[0][0] == "event: conversation_started"
+    assert events[-1][0] == "event: completed"
+    answer = events[-1][1]
+    assert answer["response_type"] == "ORDER_PLACED"
+    assert events[-2][1]["text"] == answer["message"]
+    order = answer["order_status"]["order_id"]
+    path = f"/api/orders/{order}/events"
+    other = {"Authorization": "Bearer " + await token(http)}
+    assert (await http.get(path, headers=other)).status_code == 404
+    await c("cancel my order", "ORDER_TRACKING")
+    result = await http.get(path, headers=c.headers)
+    assert '"status": "CANCELLED"' in result.text
+    cursor = result.text.splitlines()[0][4:]
+    resumed = await http.get(path, headers={**c.headers, "Last-Event-ID": cursor})
+    assert "order_status" not in resumed.text
+    async with engine.connect() as conn:
+        assert len((await conn.execute(sa.select(Order.id))).all()) == 1

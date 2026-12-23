@@ -1,0 +1,249 @@
+from copy import deepcopy
+from secrets import token_urlsafe
+from uuid import UUID, uuid4
+
+import sqlalchemy as sa
+from fastapi import APIRouter, Request
+from pydantic import BaseModel, Field
+
+from app.models import Cart, Dish, GroupCart, User
+from app.services.cart import load_basket, lock_cart, save
+from app.services.cart_rules import CartError, Limits, Selection, money
+from app.services.checkout import verify_cart
+from app.services.delivery import clock
+from app.services.identity import DB, Current, digest
+
+router = APIRouter(prefix="/api/groups", tags=["Groups"])
+
+
+class GroupError(Exception):
+    def __init__(self, status, message):
+        self.status = status
+        super().__init__(message)
+
+
+class Invitation(BaseModel):
+    token: str = Field(min_length=43, max_length=43)
+
+
+class Quantity(BaseModel):
+    quantity: int = Field(ge=0, strict=True)
+    version: int = Field(ge=0, strict=True)
+
+
+class Transfer(BaseModel):
+    approved: bool
+    version: int = Field(ge=0, strict=True)
+    total_paise: int = Field(ge=0, strict=True)
+
+
+async def group_for(db, group_id, uid, *, write=False, host=False):
+    query = sa.select(GroupCart).where(GroupCart.id == group_id)
+    group = await db.scalar(query.with_for_update() if write else query)
+    if not group or str(uid) not in group.members:
+        raise GroupError(404, "Group not found.")
+    if host and group.host_id != uid:
+        raise GroupError(403, "Only the host can do this.")
+    return group
+
+
+def active(group):
+    if group.closed:
+        raise GroupError(409, "This group has transferred its cart.")
+
+
+@router.post("")
+async def create(user: Current, db: DB):
+    group = GroupCart(
+        host_id=user.user_id, version=0, closed=False, members={str(user.user_id): {}}
+    )
+    db.add(group)
+    await db.flush()
+    result = {"id": group.id}
+    await db.commit()
+    return result
+
+
+@router.post("/join")
+async def join(payload: Invitation, user: Current, db: DB):
+    group = await db.scalar(
+        sa.select(GroupCart)
+        .where(GroupCart.invite_digest == digest(payload.token))
+        .with_for_update()
+    )
+    if not group or group.closed:
+        raise GroupError(404, "Invitation is invalid or revoked.")
+    uid = str(user.user_id)
+    if uid not in group.members:
+        if len(group.members) >= 20:
+            raise GroupError(409, "This group is full.")
+        group.members = {**group.members, uid: {}}
+        group.version += 1
+    result = {"id": group.id}
+    await db.commit()
+    return result
+
+
+@router.post("/{group_id}/invite")
+async def invite(group_id: UUID, user: Current, db: DB):
+    group = await group_for(db, group_id, user.user_id, write=True, host=True)
+    active(group)
+    token = token_urlsafe(32)
+    group.invite_digest = digest(token)
+    await db.commit()
+    return {"token": token}
+
+
+@router.delete("/{group_id}/invite")
+async def revoke(group_id: UUID, user: Current, db: DB):
+    group = await group_for(db, group_id, user.user_id, write=True, host=True)
+    group.invite_digest = None
+    await db.commit()
+    return {"revoked": True}
+
+
+async def snapshot(db, group, uid):
+    ids = {UUID(did) for lines in group.members.values() for did in lines}
+    dishes = {
+        str(d.id): d for d in await db.scalars(sa.select(Dish).where(Dish.id.in_(ids)))
+    }
+    participants = []
+    for member, lines in group.members.items():
+        items = [
+            {
+                "id": did,
+                "name": dishes[did].name,
+                "quantity": qty,
+                "subtotal_paise": dishes[did].price_paise * qty,
+            }
+            for did, qty in lines.items()
+            if did in dishes
+        ]
+        participants.append(
+            {
+                "own": member == str(uid),
+                "host": member == str(group.host_id),
+                "items": items,
+                "subtotal_paise": sum(i["subtotal_paise"] for i in items),
+            }
+        )
+    return {
+        "id": group.id,
+        "version": group.version,
+        "closed": group.closed,
+        "host": uid == group.host_id,
+        "participants": participants,
+        "total_paise": sum(p["subtotal_paise"] for p in participants),
+    }
+
+
+@router.get("/{group_id}")
+async def view(group_id: UUID, user: Current, db: DB):
+    return await snapshot(db, await group_for(db, group_id, user.user_id), user.user_id)
+
+
+async def validate(db, uid, lines, settings, cart, limits):
+    basket = await load_basket(db, uid, set(lines), settings, clock())
+    if basket.products.keys() != lines.keys():
+        raise CartError("DISH_UNAVAILABLE", 404)
+    result = basket.evaluate(cart, lines, limits)
+    if result.validation_issues:
+        issue = result.validation_issues[0]
+        raise CartError(issue.code, dish_id=issue.dish_id)
+    return result
+
+
+def selections(lines):
+    return {UUID(did): Selection(uuid4(), qty) for did, qty in lines.items()}
+
+
+@router.put("/{group_id}/items/{dish_id}")
+async def quantity(
+    group_id: UUID,
+    dish_id: UUID,
+    payload: Quantity,
+    request: Request,
+    user: Current,
+    db: DB,
+):
+    group = await group_for(db, group_id, user.user_id, write=True)
+    active(group)
+    uid, did = str(user.user_id), str(dish_id)
+    members = deepcopy(group.members)
+    lines = members[uid]
+    if lines.get(did, 0) == payload.quantity:
+        return await snapshot(db, group, user.user_id)
+    if payload.version != group.version:
+        raise CartError("CART_VERSION_CONFLICT")
+    if payload.quantity:
+        lines[did] = payload.quantity
+        ids = {UUID(key) for owned in members.values() for key in owned}
+        restaurants = await db.scalars(
+            sa.select(Dish.restaurant_id).where(Dish.id.in_(ids)).distinct()
+        )
+        if len(restaurants.all()) > 1:
+            raise CartError("RESTAURANT_MISMATCH")
+        await validate(
+            db,
+            user.user_id,
+            selections(lines),
+            request.app.state.settings,
+            Cart(version=0),
+            Limits(None, None, None),
+        )
+    else:
+        del lines[did]
+    group.members = members
+    group.version += 1
+    result = await snapshot(db, group, user.user_id)
+    await db.commit()
+    return result
+
+
+@router.post("/{group_id}/transfer")
+async def transfer(
+    group_id: UUID, payload: Transfer, request: Request, user: Current, db: DB
+):
+    group = await group_for(db, group_id, user.user_id, write=True, host=True)
+    active(group)
+    if not payload.approved:
+        raise GroupError(422, "Explicit transfer approval is required.")
+    if payload.version != group.version:
+        raise CartError("CART_VERSION_CONFLICT")
+    cart, existing = await lock_cart(db, user)
+    if existing:
+        raise GroupError(409, "Finish or clear your personal cart before transferring.")
+    settings = request.app.state.settings
+    combined = {}
+    for member, lines in group.members.items():
+        if not lines:
+            continue
+        uid = UUID(member)
+        if not await db.scalar(sa.select(User.id).where(User.id == uid, User.active)):
+            raise CartError("INACTIVE_USER", 403)
+        await validate(
+            db,
+            uid,
+            selections(lines),
+            settings,
+            Cart(version=0),
+            Limits(None, None, None),
+        )
+        for did, qty in lines.items():
+            combined[did] = combined.get(did, 0) + qty
+    if not combined:
+        raise GroupError(409, "The group cart is empty.")
+    limits = Limits(cart.budget_paise, cart.max_eta_minutes, cart.deliver_by)
+    proposed = selections(combined)
+    result = await validate(db, user.user_id, proposed, settings, cart, limits)
+    if result.total != money(payload.total_paise):
+        raise GroupError(409, "The total changed. Review the latest group cart.")
+    await save(db, cart, existing, proposed, limits, result)
+    await db.flush()
+    _, rows = await lock_cart(db, user)
+    await verify_cart(db, user, cart, rows, settings, clock)
+    group.closed = True
+    group.invite_digest = None
+    group.version += 1
+    await db.commit()
+    return {"transferred": True}

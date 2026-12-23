@@ -1,10 +1,13 @@
+import asyncio
 from collections.abc import AsyncIterator, Callable
 from datetime import datetime
 from typing import Annotated
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, Query, Request
+from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.api.events import frame, reserve, response
 from app.api.routes.cart import RetryKey
 from app.schemas.identity import Principal
 from app.schemas.orders import (
@@ -19,7 +22,7 @@ from app.schemas.orders import (
 )
 from app.services import checkout, orders
 from app.services.delivery import clock
-from app.services.identity import DB, Bearer, authenticate
+from app.services.identity import DB, Bearer, Current, authenticate
 
 router = APIRouter(prefix="/api/orders", tags=["Orders"])
 
@@ -125,3 +128,46 @@ async def cancel(
         timer,
         request.app.state.settings,
     )
+
+
+@router.get("/{order_id}/events")
+async def order_events(
+    order_id: UUID, request: Request, user: Current, token: Bearer, timer: Clock
+):
+    settings = request.app.state.settings
+
+    async def snapshot(verify=False):
+        async with AsyncSession(request.app.state.engine) as session, session.begin():
+            if verify:
+                await authenticate(session, settings, token)
+            order = await orders.detail(
+                session, user.user_id, order_id, timer(), settings
+            )
+            return order.model_dump(
+                mode="json", exclude={"delivery_destination", "cancellation_reason"}
+            )
+
+    initial = await snapshot()
+    release = reserve(request.app, user.user_id)
+
+    async def follow():
+        cursor = request.headers.get("last-event-id", "")
+        data = initial
+        ticks = 0
+        try:
+            while True:
+                current = f"{order_id}:{len(data['timeline'])}"
+                if current != cursor:
+                    yield frame(current, "order_status", data)
+                    cursor = current
+                elif ticks % 5 == 0:
+                    yield ": heartbeat\n\n"
+                if data["status"] in {"CANCELLED", "DELIVERED"}:
+                    break
+                await asyncio.sleep(2)
+                ticks += 1
+                data = await snapshot(verify=ticks % 15 == 0)
+        finally:
+            release()
+
+    return response(follow())

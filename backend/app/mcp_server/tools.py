@@ -172,6 +172,30 @@ async def browse(db, user, settings, args):
 
 
 async def execute(name, args, db, user, settings):
+    from sqlalchemy import select
+
+    from app.models import Dish, Restaurant
+
+    for field in ("restaurant_id", "dish_id"):
+        code = getattr(args, field, None)
+        if isinstance(code, str):
+            stmt = (
+                select(Restaurant.id).where(Restaurant.external_id == code)
+                if field == "restaurant_id"
+                else select(Dish.id).join(Restaurant).where(Dish.external_id == code)
+            )
+            async with db.begin():
+                resolved = (
+                    await db.execute(
+                        stmt.where(
+                            Restaurant.source == "official",
+                            Restaurant.retired_at.is_(None),
+                        )
+                    )
+                ).scalar_one_or_none()
+            if resolved is None:
+                raise HTTPException(404)
+            args = args.model_copy(update={field: resolved})
     if isinstance(args, c.Filters):
         return await browse(db, user, settings, args)
     if name == "view_cart":
