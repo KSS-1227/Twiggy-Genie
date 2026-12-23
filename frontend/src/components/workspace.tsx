@@ -1,5 +1,4 @@
 "use client";
-import Link from "next/link";
 import { useCallback, useEffect, useRef, useState } from "react";
 import {
   CheckCircle2,
@@ -355,7 +354,6 @@ export default function Workspace() {
               </button>
             );
           })}
-          <Link className="navItem" href="/evaluations">Official evaluations</Link>
         </nav>
 
         <div className="mt-6 flex-1 space-y-1">

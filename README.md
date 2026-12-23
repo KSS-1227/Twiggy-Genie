@@ -30,17 +30,6 @@ Enable EVAL_ENABLED=true on the competition service. Send the following JSON to 
 
 Select Streamable HTTP in MCP Inspector or a compatible SDK. Enter the backend URL ending in /mcp and send the returned token in the Authorization header as Bearer followed by a space and the token. Initialize the session and list tools to obtain their input and output schemas. Preview the cart and request explicit user approval before placing an order. Totals above ₹2,000 require an additional acknowledgement.
 
-## Official evaluations
-
-Use a dedicated local PostgreSQL database named official_eval, migrate it, and import the official catalogue. From backend, configure DATABASE_URL for that local database, the Groq credentials above, EVAL_ENABLED=true, MCP_SERVER_URL=http://127.0.0.1:8013/mcp and MCP_ALLOWED_HOSTS=["127.0.0.1:8013"]. Run the server and runner in separate terminals.
-
-    uv run python -m evaluation.server
-    uv run python -m evaluation.run --output evaluation/reproduction.json --pace 9
-
-An existing output resumes incomplete cases. Use --cases followed by case numbers for targeted runs. Baseline success was 21/40 (52.5%). Retaining baseline passes and rerunning the 19 failures yielded 35/40 (87.5%), with zero detected constraint violations. Opening hours used simulated 7 p.m. IST. Mean latency was 1.54 seconds, p95 was 2.51 seconds, mean MCP calls were 1.73 and estimated inference cost was US$0.0305.
-
-Case 5 lacked open paneer biryani in Pune and its ₹400 budget precluded high-value checkout. Cases 15 and 29 lacked open chicken biryani in Delhi and Pune. Cases 20 and 34 lacked qualifying tree-nut-safe vegetarian desserts under ₹150 in Mumbai and Hyderabad. See [individual outcomes](backend/evaluation/final.json).
-
 ## Production verification
 
 Public checks covered Supabase confirmation redirects, regular login and session refresh, authenticated MCP schemas and simulated ordering, replay rejection, high-value approval, group checkout, and the browser flow from streamed recommendations through simulated delivery. The browser layout passed at five viewport widths. Voice tests use simulated browser speech APIs. Physical microphone input and audible playback are unverified.
