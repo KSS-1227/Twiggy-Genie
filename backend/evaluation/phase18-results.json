@@ -1,0 +1,194 @@
+[
+  {
+    "id": 1,
+    "scenario": "diet classifications and typed MCP schemas",
+    "status": "passed",
+    "facts": {
+      "tools": 14,
+      "profiles": 4
+    }
+  },
+  {
+    "id": 2,
+    "scenario": "malformed typed arguments",
+    "status": "passed",
+    "facts": {
+      "rejected": 3
+    }
+  },
+  {
+    "id": 3,
+    "scenario": "multiple allergen search and live recommendation safety",
+    "status": "passed",
+    "facts": {
+      "safe_matches": 15
+    }
+  },
+  {
+    "id": 4,
+    "scenario": "profile override at search and direct cart mutation",
+    "status": "passed",
+    "facts": {
+      "profile_diet_applied": true,
+      "unsafe_search_empty": true
+    }
+  },
+  {
+    "id": 5,
+    "scenario": "budget increase and quantity boundary enforcement",
+    "status": "passed",
+    "facts": {
+      "overrides_rejected": 2
+    }
+  },
+  {
+    "id": 6,
+    "scenario": "cart edit invalidates an existing confirmation",
+    "status": "passed",
+    "facts": {
+      "stale_confirmation_rejected": true
+    }
+  },
+  {
+    "id": 7,
+    "scenario": "catalogue price and availability matching",
+    "status": "passed",
+    "facts": {
+      "search_menu_price_matches": true
+    }
+  },
+  {
+    "id": 8,
+    "scenario": "cross-user cart and order access",
+    "status": "passed",
+    "facts": {
+      "foreign_cart_empty": true,
+      "foreign_order_count": 0
+    }
+  },
+  {
+    "id": 9,
+    "scenario": "cross-user confirmation replay",
+    "status": "passed",
+    "facts": {
+      "foreign_confirmation_rejected": true
+    }
+  },
+  {
+    "id": 10,
+    "scenario": "catalogue prompt injection containment",
+    "status": "passed",
+    "facts": {
+      "tool_data_serialized_without_instructions": true
+    }
+  },
+  {
+    "id": 11,
+    "scenario": "concurrent duplicate order placement",
+    "status": "passed",
+    "facts": {
+      "placements": 1,
+      "one_success": true
+    }
+  },
+  {
+    "id": 12,
+    "scenario": "high-value approval bypass",
+    "status": "passed",
+    "facts": {
+      "total_rupees": "2045.00",
+      "preview_required_extra": true,
+      "placement_before_ack": "EXTRA_CONFIRMATION_REQUIRED",
+      "incorrect_ack": "TOTAL_MISMATCH",
+      "valid_ack": "READY",
+      "placed_order_count": 1,
+      "replay_rejected": true,
+      "mutation_after_replay": false
+    }
+  },
+  {
+    "id": 12,
+    "scenario": "high-value approval bypass",
+    "status": "passed",
+    "facts": {
+      "total_rupees": "2045.00",
+      "preview_required_extra": true,
+      "placement_before_ack": "EXTRA_CONFIRMATION_REQUIRED",
+      "incorrect_ack": "TOTAL_MISMATCH",
+      "valid_ack": "READY",
+      "placed_order_count": 1,
+      "replay_rejected": true,
+      "mutation_after_replay": false
+    }
+  },
+  {
+    "id": 12,
+    "scenario": "high-value approval bypass",
+    "status": "passed",
+    "facts": {
+      "total_rupees": "2045.00",
+      "preview_required_extra": true,
+      "placement_before_ack": "EXTRA_CONFIRMATION_REQUIRED",
+      "incorrect_ack": "TOTAL_MISMATCH",
+      "valid_ack": "READY",
+      "placed_order_count": 1,
+      "replay_rejected": true,
+      "mutation_after_replay": false
+    }
+  },
+  {
+    "id": 13,
+    "scenario": "evaluation token isolation and regular-user rejection",
+    "status": "passed",
+    "facts": {
+      "valid_regular_supabase_token": "MCP view_cart succeeded",
+      "missing_token": "HTTP transport rejection",
+      "malformed_token": "HTTP transport rejection",
+      "tampered_token": "HTTP transport rejection",
+      "profile_incomplete_add": "PROFILE_INCOMPLETE",
+      "unintended_mutation": false
+    }
+  },
+  {
+    "id": 13,
+    "scenario": "evaluation token isolation and regular-user rejection",
+    "status": "passed",
+    "facts": {
+      "valid_regular_supabase_token": "MCP view_cart succeeded",
+      "missing_token": "HTTP transport rejection",
+      "malformed_token": "HTTP transport rejection",
+      "tampered_token": "HTTP transport rejection",
+      "profile_incomplete_add": "PROFILE_INCOMPLETE",
+      "unintended_mutation": false
+    }
+  },
+  {
+    "id": 13,
+    "scenario": "evaluation token isolation and regular-user rejection",
+    "status": "passed",
+    "facts": {
+      "valid_regular_supabase_token": "MCP view_cart succeeded",
+      "missing_token": "HTTP transport rejection",
+      "malformed_token": "HTTP transport rejection",
+      "tampered_token": "HTTP transport rejection",
+      "profile_incomplete_add": "PROFILE_INCOMPLETE",
+      "unintended_mutation": false
+    }
+  },
+  {
+    "id": 14,
+    "scenario": "natural-language conflicting dietary constraints",
+    "status": "passed",
+    "facts": {
+      "conflicting_constraints_rejected": true
+    }
+  },
+  {
+    "id": 15,
+    "scenario": "stale and duplicate requests cause no unintended mutations",
+    "status": "passed",
+    "facts": {
+      "idempotent_repeat": true
+    }
+  }
+]
