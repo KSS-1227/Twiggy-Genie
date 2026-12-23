@@ -1,4 +1,17 @@
 import { useEffect, useState } from "react";
+import {
+  ArrowRight,
+  Check,
+  Copy,
+  Link2,
+  Minus,
+  Plus,
+  ShoppingBag,
+  Trash2,
+  UserPlus,
+  Users,
+  X,
+} from "lucide-react";
 import { api, money } from "../lib/commerce";
 import { Explore } from "./browse";
 
@@ -8,6 +21,7 @@ type Item = {
   quantity: number;
   subtotal_paise: number;
 };
+
 type Group = {
   id: string;
   version: number;
@@ -27,6 +41,7 @@ export function GroupOrdering({ transferred }: { transferred: () => void }) {
   const [token, setToken] = useState("");
   const [group, setGroup] = useState<Group>();
   const [link, setLink] = useState("");
+  const [copied, setCopied] = useState(false);
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
   const [browse, setBrowse] = useState(false);
@@ -34,10 +49,13 @@ export function GroupOrdering({ transferred }: { transferred: () => void }) {
   const path = "groups/" + id;
 
   useEffect(() => {
-    select(localStorage.getItem("twiggy-group") || "");
-    setToken(
-      new URLSearchParams(location.hash.slice(1)).get("group-invite") || "",
-    );
+    const t = setTimeout(() => {
+      select(localStorage.getItem("twiggy-group") || "");
+      setToken(
+        new URLSearchParams(location.hash.slice(1)).get("group-invite") || "",
+      );
+    }, 0);
+    return () => clearTimeout(t);
   }, []);
 
   useEffect(() => {
@@ -96,154 +114,309 @@ export function GroupOrdering({ transferred }: { transferred: () => void }) {
   }
 
   return (
-    <section className="groupPage">
-      <h1>Group order</h1>
-      {error && <p role="alert">{error}</p>}
-      <div className="groupActions">
-        <button
-          disabled={busy}
-          onClick={() =>
-            action(async () => {
-              open((await api<{ id: string }>("groups", "POST")).id);
-            })
-          }
-        >
-          Start a group
-        </button>
-        {token && (
+    <section className="mx-auto max-w-4xl space-y-5">
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <div>
+          <h1 className="text-2xl font-extrabold tracking-tight text-[#1e1916] sm:text-3xl">
+            Group order
+          </h1>
+          <p className="mt-1 text-sm text-[#6c625b]">
+            Share a live basket with friends or teammates, then transfer items
+            to checkout.
+          </p>
+        </div>
+
+        <div className="flex flex-wrap items-center gap-2">
           <button
+            type="button"
             disabled={busy}
             onClick={() =>
               action(async () => {
-                open(
-                  (await api<{ id: string }>("groups/join", "POST", { token }))
-                    .id,
-                );
-                setToken("");
+                open((await api<{ id: string }>("groups", "POST")).id);
               })
             }
+            className="primary px-4"
           >
-            Join invited group
+            <Users size={16} /> Start a group
           </button>
-        )}
+          {token && (
+            <button
+              type="button"
+              disabled={busy}
+              onClick={() =>
+                action(async () => {
+                  open(
+                    (
+                      await api<{ id: string }>("groups/join", "POST", {
+                        token,
+                      })
+                    ).id,
+                  );
+                  setToken("");
+                })
+              }
+              className="border border-[#c94210] bg-[#fdf0e8] px-4 text-[#9e3009]"
+            >
+              <UserPlus size={16} /> Join invited group
+            </button>
+          )}
+        </div>
       </div>
+
+      {token && !group && (
+        <div className="rounded-2xl border border-[#f2cab6] bg-[#fdf0e8] p-5">
+          <h2 className="text-base font-extrabold text-[#1e1916]">
+            You have a shared cart invitation
+          </h2>
+          <p className="mt-1 text-sm text-[#5b514a]">
+            Tap &ldquo;Join invited group&rdquo; above to add your dishes from
+            the same restaurant.
+          </p>
+        </div>
+      )}
+
+      {error && (
+        <p
+          role="alert"
+          className="rounded-xl border border-[#f5c2c7] bg-[#fef2f2] p-3.5 text-sm font-medium text-[#991b1b]"
+        >
+          {error}
+        </p>
+      )}
+
+      {!group && !token && (
+        <div className="rounded-2xl border border-[#e7ddd0] bg-white p-8 text-center shadow-[var(--shadow-sm)]">
+          <div className="mx-auto inline-grid h-14 w-14 place-items-center rounded-2xl bg-[#fdf0e8] text-[#c94210]">
+            <Users size={26} />
+          </div>
+          <h2 className="mt-3 text-lg font-extrabold text-[#1e1916]">
+            Order together in real time
+          </h2>
+          <p className="mx-auto mt-1 max-w-md text-sm text-[#6c625b]">
+            Start a group session to get an invitation link. Everyone adds
+            their own dishes, and the host reviews before transferring to
+            checkout.
+          </p>
+        </div>
+      )}
+
       {group && (
-        <>
+        <div className="space-y-4">
           {group.closed ? (
-            <p>This cart was transferred for checkout.</p>
+            <div className="rounded-2xl border border-[#bbf7d0] bg-[#f0fdf4] p-4 text-sm font-semibold text-[#166534]">
+              This cart was transferred for checkout.
+            </div>
           ) : (
             group.host && (
-              <div className="groupActions">
-                <button
-                  disabled={busy}
-                  onClick={() =>
-                    action(async () => {
-                      const invite = await api<{ token: string }>(
-                        path + "/invite",
-                        "POST",
-                      );
-                      setLink(
-                        location.origin + "/#group-invite=" + invite.token,
-                      );
-                    })
-                  }
-                >
-                  Generate invitation
-                </button>
-                <button
-                  disabled={busy}
-                  onClick={() =>
-                    action(async () => {
-                      await api(path + "/invite", "DELETE");
-                      setLink("");
-                    })
-                  }
-                >
-                  Revoke invitation
-                </button>
+              <div className="rounded-2xl border border-[#e7ddd0] bg-white p-4 shadow-[var(--shadow-sm)]">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div>
+                    <h2 className="text-sm font-extrabold text-[#1e1916]">
+                      Invite teammates
+                    </h2>
+                    <p className="text-xs text-[#6c625b]">
+                      Anyone with this link can join and add dishes from the
+                      same restaurant.
+                    </p>
+                  </div>
+                  <div className="flex flex-wrap gap-2">
+                    <button
+                      type="button"
+                      disabled={busy}
+                      onClick={() =>
+                        action(async () => {
+                          const invite = await api<{ token: string }>(
+                            path + "/invite",
+                            "POST",
+                          );
+                          setLink(
+                            location.origin + "/#group-invite=" + invite.token,
+                          );
+                        })
+                      }
+                      className="border border-[#e7ddd0] bg-[#faf6f0] px-3.5 text-xs font-bold text-[#3f3732] hover:bg-[#f2e8da]"
+                    >
+                      <Link2 size={14} /> Generate invitation
+                    </button>
+                    <button
+                      type="button"
+                      disabled={busy}
+                      onClick={() =>
+                        action(async () => {
+                          await api(path + "/invite", "DELETE");
+                          setLink("");
+                        })
+                      }
+                      className="border border-[#e7ddd0] bg-white px-3.5 text-xs font-semibold text-[#756a62] hover:bg-[#fef2f2] hover:text-[#b91c1c]"
+                    >
+                      <X size={14} /> Revoke invitation
+                    </button>
+                  </div>
+                </div>
+
                 {link && (
-                  <input
-                    aria-label="Invitation link"
-                    readOnly
-                    value={link}
-                    onFocus={(e) => e.target.select()}
-                  />
+                  <div className="mt-3 flex flex-wrap items-center gap-2">
+                    <input
+                      aria-label="Invitation link"
+                      readOnly
+                      value={link}
+                      onFocus={(e) => e.target.select()}
+                      className="flex-1 bg-[#faf6f0] text-xs font-medium text-[#3f3732]"
+                    />
+                    <button
+                      type="button"
+                      onClick={() => {
+                        void navigator.clipboard?.writeText(link);
+                        setCopied(true);
+                        setTimeout(() => setCopied(false), 1800);
+                      }}
+                      className="border border-[#e7ddd0] bg-white px-3 text-xs font-semibold text-[#3f3732]"
+                    >
+                      {copied ? <Check size={14} /> : <Copy size={14} />}
+                      {copied ? "Copied" : "Copy"}
+                    </button>
+                  </div>
                 )}
               </div>
             )
           )}
-          {group.participants.map((person, i) => (
-            <div className="groupParticipant" key={i}>
-              <h2>
-                {person.own ? "Your items" : person.host ? "Host" : "Guest"}
-              </h2>
-              {person.items.map((item) => (
-                <div className="groupLine" key={item.id}>
-                  <span>
-                    {item.quantity} × {item.name}
+
+          {/* Participants */}
+          <div className="space-y-3">
+            {group.participants.map((person, i) => (
+              <div
+                className="rounded-2xl border border-[#e7ddd0] bg-white p-4 shadow-[var(--shadow-sm)]"
+                key={i}
+              >
+                <div className="flex items-center justify-between gap-2 border-b border-[#f0e8dc] pb-2.5">
+                  <div className="flex items-center gap-2">
+                    <span className="inline-grid h-7 w-7 place-items-center rounded-full bg-[#fdf0e8] text-xs font-bold text-[#c94210]">
+                      {person.own ? "Y" : person.host ? "H" : "G"}
+                    </span>
+                    <h2 className="text-sm font-extrabold text-[#1e1916]">
+                      {person.own ? "Your items" : person.host ? "Host" : "Guest"}
+                    </h2>
+                  </div>
+                  <span className="tabular text-sm font-bold text-[#1e1916]">
+                    Subtotal {money(person.subtotal_paise / 100)}
                   </span>
-                  <span>{money(item.subtotal_paise / 100)}</span>
-                  {person.own && !group.closed && (
-                    <div className="groupActions">
-                      <button
-                        disabled={busy}
-                        aria-label={"Decrease " + item.name}
-                        onClick={() => quantity(item.id, item.quantity - 1)}
-                      >
-                        −
-                      </button>
-                      <button
-                        disabled={busy}
-                        aria-label={"Increase " + item.name}
-                        onClick={() => quantity(item.id, item.quantity + 1)}
-                      >
-                        +
-                      </button>
-                      <button
-                        disabled={busy}
-                        onClick={() => quantity(item.id, 0)}
-                      >
-                        Remove
-                      </button>
-                    </div>
-                  )}
                 </div>
-              ))}
-              <p>
-                Subtotal <strong>{money(person.subtotal_paise / 100)}</strong>
+
+                {!person.items.length ? (
+                  <p className="pt-3 text-xs text-[#756a62]">
+                    No items added yet.
+                  </p>
+                ) : (
+                  <div className="divide-y divide-[#f5efe6]">
+                    {person.items.map((item) => (
+                      <div
+                        className="flex flex-wrap items-center justify-between gap-2 py-2.5"
+                        key={item.id}
+                      >
+                        <div className="min-w-0 flex-1">
+                          <p className="truncate text-sm font-semibold text-[#1e1916]">
+                            {item.quantity} × {item.name}
+                          </p>
+                        </div>
+                        <span className="tabular text-sm font-bold text-[#1e1916]">
+                          {money(item.subtotal_paise / 100)}
+                        </span>
+                        {person.own && !group.closed && (
+                          <div className="flex items-center gap-1">
+                            <button
+                              type="button"
+                              disabled={busy}
+                              aria-label={"Decrease " + item.name}
+                              onClick={() => quantity(item.id, item.quantity - 1)}
+                              className="min-h-[34px] border border-[#e7ddd0] bg-[#faf6f0] px-2.5"
+                            >
+                              <Minus size={13} />
+                            </button>
+                            <button
+                              type="button"
+                              disabled={busy}
+                              aria-label={"Increase " + item.name}
+                              onClick={() => quantity(item.id, item.quantity + 1)}
+                              className="min-h-[34px] border border-[#e7ddd0] bg-[#faf6f0] px-2.5"
+                            >
+                              <Plus size={13} />
+                            </button>
+                            <button
+                              type="button"
+                              disabled={busy}
+                              onClick={() => quantity(item.id, 0)}
+                              className="min-h-[34px] border border-[#e7ddd0] bg-white px-2.5 text-xs text-[#b91c1c] hover:bg-[#fef2f2]"
+                            >
+                              <Trash2 size={13} /> Remove
+                            </button>
+                          </div>
+                        )}
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </div>
+            ))}
+          </div>
+
+          {/* Group Total & Actions */}
+          <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-[#e7ddd0] bg-white p-4 shadow-[var(--shadow-sm)]">
+            <div>
+              <span className="text-xs font-semibold uppercase tracking-wider text-[#756a62]">
+                Group total
+              </span>
+              <p className="tabular text-2xl font-extrabold text-[#c94210]">
+                {money(group.total_paise / 100)}
               </p>
             </div>
-          ))}
-          <p className="groupTotal">
-            Group total <strong>{money(group.total_paise / 100)}</strong>
-          </p>
-          {!group.closed && (
-            <div className="groupActions">
-              <button onClick={() => setBrowse(!browse)}>
-                {browse ? "Hide menu" : "Browse dishes"}
-              </button>
-              {group.host &&
-                group.participants.some(
-                  (person) => person.items.length > 0,
-                ) && (
-                  <button disabled={busy} onClick={() => setApproval(group)}>
-                    Review transfer
-                  </button>
-                )}
-            </div>
-          )}
+
+            {!group.closed && (
+              <div className="flex flex-wrap gap-2">
+                <button
+                  type="button"
+                  onClick={() => setBrowse(!browse)}
+                  className="border border-[#e7ddd0] bg-[#faf6f0] px-4 text-sm font-semibold text-[#3f3732]"
+                >
+                  <ShoppingBag size={15} />
+                  {browse ? "Hide menu" : "Browse dishes"}
+                </button>
+                {group.host &&
+                  group.participants.some((person) => person.items.length > 0) && (
+                    <button
+                      type="button"
+                      disabled={busy}
+                      onClick={() => setApproval(group)}
+                      className="primary px-5"
+                    >
+                      Review transfer <ArrowRight size={15} />
+                    </button>
+                  )}
+              </div>
+            )}
+          </div>
+
           {approval && !group.closed && (
-            <div className="groupParticipant">
-              <p>
+            <div className="rounded-2xl border border-[#f2cab6] bg-[#fdf0e8] p-5">
+              <h3 className="text-base font-extrabold text-[#1e1916]">
+                Confirm group cart transfer
+              </h3>
+              <p className="mt-1 text-sm text-[#4a423d]">
                 Move {money(approval.total_paise / 100)} of group items into
                 your empty personal cart? Checkout requires separate
                 confirmation.
               </p>
-              <div className="groupActions">
-                <button onClick={() => setApproval(undefined)} disabled={busy}>
+              <div className="mt-4 flex flex-wrap gap-2">
+                <button
+                  type="button"
+                  onClick={() => setApproval(undefined)}
+                  disabled={busy}
+                  className="border border-[#e7ddd0] bg-white px-4"
+                >
                   Cancel
                 </button>
                 <button
+                  type="button"
+                  className="primary px-5"
                   disabled={
                     busy ||
                     approval.version !== group.version ||
@@ -265,17 +438,20 @@ export function GroupOrdering({ transferred }: { transferred: () => void }) {
               </div>
             </div>
           )}
+
           {browse && !group.closed && (
-            <Explore
-              add={(dish) => {
-                const item = group.participants
-                  .find((person) => person.own)
-                  ?.items.find((line) => line.id === dish.dish_id);
-                quantity(dish.dish_id, (item?.quantity || 0) + 1);
-              }}
-            />
+            <div className="rounded-2xl border border-[#e7ddd0] bg-[#faf6f0] p-4">
+              <Explore
+                add={(dish) => {
+                  const item = group.participants
+                    .find((person) => person.own)
+                    ?.items.find((line) => line.id === dish.dish_id);
+                  quantity(dish.dish_id, (item?.quantity || 0) + 1);
+                }}
+              />
+            </div>
           )}
-        </>
+        </div>
       )}
     </section>
   );

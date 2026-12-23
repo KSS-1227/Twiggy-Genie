@@ -1,75 +1,98 @@
 "use client";
 import { useCallback, useEffect, useRef, useState } from "react";
 import {
-  Menu,
-  ShoppingBag,
-  Plus,
+  CheckCircle2,
+  Clock3,
   Compass,
-  Receipt,
-  MapPin,
-  Send,
-  MessageCircle,
-  UserRound,
+  Loader2,
   LogOut,
+  MapPin,
+  Menu,
+  MessageCircle,
+  Plus,
+  Receipt,
+  Send,
+  ShieldAlert,
+  ShoppingBag,
+  Sparkles,
+  Square,
   Trash2,
-  X,
+  UserRound,
+  Wrench,
+  XCircle,
 } from "lucide-react";
-import { api, Cart, Dish, Profile, Reply, money } from "../lib/commerce";
-import { VoiceInput, Speak } from "./voice";
-import { Tracking } from "./tracking";
+import { api, Cart, Dish, Order, Profile, Reply, money } from "../lib/commerce";
 import { readEvents, labels } from "../lib/events";
-import { Brand, Food, Illustration } from "./food";
 import { Login, Settings } from "./account";
 import { Explore, Orders } from "./browse";
+import { CartPanel } from "./cart-panel";
+import { Brand, Food } from "./food";
 import { GroupOrdering } from "./group";
+import { Tracking } from "./tracking";
+import { Speak, VoiceInput } from "./voice";
+import { WelcomeHome } from "./welcome-home";
+
 type Message = { role: string; content: string; reply?: Reply };
 type Conv = { conversation_id: string; created_at: string };
+type ToolEvent = { label: string; status: "running" | "done" | "failed"; ms?: number };
+
 export default function Workspace() {
-  const [profile, ProfileState] = useState<Profile | null | undefined>(
-      undefined,
-    ),
-    [view, V] = useState("Genie"),
-    [cart, C] = useState<Cart | null>(null),
-    [list, L] = useState<Conv[]>([]),
-    [cid, Id] = useState<string | null>(null),
-    [messages, S] = useState<Message[]>([]),
-    [input, I] = useState(""),
-    [busy, B] = useState(false),
-    [notice, N] = useState(""),
-    [nav, Nav] = useState(false),
-    [sheet, Sheet] = useState(false),
-    [compact, Compact] = useState(false);
+  const [profile, ProfileState] = useState<Profile | null | undefined>(undefined);
+  const [view, V] = useState("Genie");
+  const [cart, C] = useState<Cart | null>(null);
+  const [list, L] = useState<Conv[]>([]);
+  const [cid, Id] = useState<string | null>(null);
+  const [messages, S] = useState<Message[]>([]);
+  const [input, I] = useState("");
+  const [busy, B] = useState(false);
+  const [notice, N] = useState("");
+  const [nav, Nav] = useState(false);
+  const [sheet, Sheet] = useState(false);
+  const [compact, Compact] = useState(false);
+  const [exploreSeed, setExploreSeed] = useState<{
+    query?: string;
+    cuisine?: string;
+    key: number;
+  }>({ key: 0 });
+
   const controller = useRef<AbortController | null>(null);
-  const [progress, P] = useState<string[]>([]),
-    [draft, D] = useState(""),
-    [picks, F] = useState<Dish[]>([]);
+  const [progress, P] = useState<string[]>([]);
+  const [toolEvents, setToolEvents] = useState<ToolEvent[]>([]);
+  const [draft, D] = useState("");
+  const [picks, F] = useState<Dish[]>([]);
+  const [recentOrders, setRecentOrders] = useState<Order[]>([]);
+
   useEffect(() => {
-    if (new URLSearchParams(location.hash.slice(1)).has("group-invite")) V("Group order");
-    return () => controller.current?.abort();
+    const t = setTimeout(() => {
+      if (new URLSearchParams(location.hash.slice(1)).has("group-invite"))
+        V("Group order");
+    }, 0);
+    return () => {
+      clearTimeout(t);
+      controller.current?.abort();
+    };
   }, []);
-  const [voiceLang, VL] = useState("en-IN"),
-    [autoVoice, AV] = useState(false);
-  const lock = useRef(false),
-    bottom = useRef<HTMLDivElement>(null),
-    [retry, setRetry] = useState<{ id: string; text: string } | null>(null),
-    cartRev = useRef(0);
+
+  const [voiceLang, VL] = useState("en-IN");
+  const [autoVoice, AV] = useState(false);
+  const lock = useRef(false);
+  const bottom = useRef<HTMLDivElement>(null);
+  const [retry, setRetry] = useState<{ id: string; text: string } | null>(null);
+  const cartRev = useRef(0);
+
   const sync = useCallback(async () => {
     const seq = ++cartRev.current;
     const data = await api<Cart>("cart");
     if (seq === cartRev.current) C(data);
   }, []);
-  const [hasHistory, setHasHistory] = useState(false);
+
   const init = useCallback(async () => {
     try {
       const p = await api<Profile>("profile");
       ProfileState(p);
-      void api<{ items: { status: string }[] }>("orders?page_size=5")
-        .then((history) =>
-          setHasHistory(
-            history.items.some((order) => order.status === "DELIVERED"),
-          ),
-        )
-        .catch(() => setHasHistory(false));
+      void api<{ items: Order[] }>("orders?page_size=5")
+        .then((history) => setRecentOrders(history.items))
+        .catch(() => setRecentOrders([]));
       if (!p.city) V("Profile");
       await Promise.all([sync(), api<Conv[]>("conversations").then(L)]);
     } catch (e) {
@@ -78,9 +101,11 @@ export default function Workspace() {
       else N("Could not load your workspace. Please retry.");
     }
   }, [sync]);
+
   useEffect(() => {
     void Promise.resolve().then(init);
   }, [init]);
+
   useEffect(() => {
     if (!profile) return;
     const update = () => {
@@ -89,9 +114,11 @@ export default function Workspace() {
     window.addEventListener("focus", update);
     return () => window.removeEventListener("focus", update);
   }, [profile, sync]);
+
   useEffect(() => {
     bottom.current?.scrollIntoView({ block: "nearest" });
-  }, [messages, busy]);
+  }, [messages, busy, draft]);
+
   async function run(fn: () => Promise<void>) {
     if (lock.current) return;
     lock.current = true;
@@ -106,6 +133,7 @@ export default function Workspace() {
       B(false);
     }
   }
+
   function chat(text: string) {
     if (!text.trim()) return;
     void run(async () => {
@@ -123,6 +151,7 @@ export default function Workspace() {
         client_message_id: id,
       };
       P([]);
+      setToolEvents([]);
       D("");
       F([]);
       controller.current = new AbortController();
@@ -155,21 +184,41 @@ export default function Workspace() {
 
             if (event === "thinking_started")
               P(["Understanding your request…"]);
-            if (event.startsWith("tool_"))
+            if (event.startsWith("tool_")) {
+              const label = labels[t.tool] || t.tool.replaceAll("_", " ");
+              const statusText =
+                event === "tool_started"
+                  ? "Running"
+                  : event === "tool_failed"
+                    ? "Failed"
+                    : "Completed";
               P((old) => [
                 ...old,
-                (labels[t.tool] || t.tool.replaceAll("_", " ")) +
+                label +
                   " · " +
-                  (event === "tool_started"
-                    ? "Running"
-                    : event === "tool_failed"
-                      ? "Failed"
-                      : "Completed") +
+                  statusText +
                   " " +
                   (t.duration_ms !== undefined
                     ? Math.round(t.duration_ms) + " ms"
                     : ""),
               ]);
+              setToolEvents((old) => [
+                ...old,
+                {
+                  label,
+                  status:
+                    event === "tool_started"
+                      ? "running"
+                      : event === "tool_failed"
+                        ? "failed"
+                        : "done",
+                  ms:
+                    t.duration_ms !== undefined
+                      ? Math.round(t.duration_ms)
+                      : undefined,
+                },
+              ]);
+            }
             if (event === "text_delta") D(t.text);
             if (event === "recommendations") F(data as Dish[]);
             if (event === "cart_updated") C(data as Cart);
@@ -180,6 +229,7 @@ export default function Workspace() {
       } finally {
         controller.current = null;
         P([]);
+        setToolEvents([]);
         D("");
         F([]);
       }
@@ -193,6 +243,7 @@ export default function Workspace() {
       await Promise.all([sync(), api<Conv[]>("conversations").then(L)]);
     });
   }
+
   function mutate(path: string, method: string, body?: unknown) {
     void run(async () => {
       try {
@@ -210,6 +261,7 @@ export default function Workspace() {
       );
     });
   }
+
   function add(d: Dish) {
     mutate("cart/items", "POST", {
       dish_id: d.dish_id,
@@ -217,6 +269,7 @@ export default function Workspace() {
       expected_version: cart?.version,
     });
   }
+
   function fresh() {
     Id(null);
     S([]);
@@ -226,15 +279,24 @@ export default function Workspace() {
     Nav(false);
     N("");
   }
+
   if (profile === undefined)
     return (
       <main className="boot">
         <Brand />
-        <p>{notice || "Opening your workspace…"}</p>
-        {notice && <button onClick={init}>Retry</button>}
+        <p className="text-sm font-medium text-[#6c625b]">
+          {notice || "Opening your workspace…"}
+        </p>
+        {notice && (
+          <button type="button" onClick={init} className="primary">
+            Retry
+          </button>
+        )}
       </main>
     );
+
   if (!profile) return <Login done={init} />;
+
   return (
     <main
       className={
@@ -244,121 +306,214 @@ export default function Workspace() {
         (sheet ? "cart-open" : "")
       }
     >
-      <aside className="sidebar">
-        <Brand />
-        <button className="primary" disabled={busy} onClick={fresh}>
-          <Plus /> New chat
-        </button>
-        {[
-          ["Genie", MessageCircle],
-          ["Explore food", Compass],
-          ["Group order", ShoppingBag],
-          ["My orders", Receipt],
-          ["Profile", UserRound],
-        ].map(([name, Icon]) => {
-          const Label = Icon as typeof Compass;
-          return (
-            <button
-              key={String(name)}
-              className={view === name ? "current" : ""}
-              disabled={busy}
-              onClick={() => {
-                V(String(name));
-                Nav(false);
-              }}
-            >
-              <Label />
-              {String(name)}
-            </button>
-          );
-        })}
-        <h4>CONVERSATIONS</h4>
-        {list.map((c) => (
-          <div className="conv" key={c.conversation_id}>
-            <button
-              disabled={busy}
-              onClick={() =>
-                run(async () => {
-                  const m = await api<Message[]>(
-                    "conversations/" + c.conversation_id + "/messages",
-                  );
-                  fresh();
-                  Id(c.conversation_id);
-                  S(m);
-                })
-              }
-            >
-              Chat · {new Date(c.created_at).toLocaleDateString("en-IN")}
-            </button>
-            <button
-              aria-label="Delete conversation"
-              disabled={busy}
-              onClick={() => {
-                if (confirm("Delete this conversation?"))
-                  void run(async () => {
-                    await api("conversations/" + c.conversation_id, "DELETE");
-                    L(list.filter((x) => x !== c));
-                    if (cid === c.conversation_id) fresh();
-                  });
-              }}
-            >
-              <Trash2 size={14} />
-            </button>
-          </div>
-        ))}
+      <div
+        className="drawerBackdrop"
+        aria-hidden="true"
+        onClick={() => {
+          Nav(false);
+          Sheet(false);
+        }}
+      />
+
+      <aside className="sidebar" aria-label="Primary navigation">
+        <div className="mb-4 flex items-center justify-between px-1">
+          <Brand />
+        </div>
+
         <button
-          className="logout"
+          type="button"
+          className="primary mb-3 w-full"
           disabled={busy}
-          onClick={() =>
-            run(async () => {
-              await api("auth/logout", "POST");
-              location.reload();
-            })
-          }
+          onClick={fresh}
         >
-          <LogOut /> Sign out
+          <Plus size={16} /> New chat
         </button>
+
+        <nav className="flex flex-col gap-1">
+          {[
+            ["Genie", MessageCircle],
+            ["Explore food", Compass],
+            ["Group order", ShoppingBag],
+            ["My orders", Receipt],
+            ["Profile", UserRound],
+          ].map(([name, Icon]) => {
+            const Label = Icon as typeof Compass;
+            return (
+              <button
+                type="button"
+                key={String(name)}
+                className={`navItem ${view === name ? "current" : ""}`}
+                disabled={busy}
+                onClick={() => {
+                  V(String(name));
+                  Nav(false);
+                }}
+              >
+                <Label size={17} />
+                <span>{String(name)}</span>
+              </button>
+            );
+          })}
+        </nav>
+
+        <div className="mt-6 flex-1 space-y-1">
+          <h4 className="px-3 text-[10px] font-bold uppercase tracking-widest text-[#857a72]">
+            CONVERSATIONS
+          </h4>
+          {!list.length ? (
+            <p className="px-3 py-1 text-xs text-[#8e8279]">No past chats yet</p>
+          ) : (
+            list.map((c) => (
+              <div
+                className={`flex items-center justify-between gap-1 rounded-xl px-1 ${
+                  cid === c.conversation_id ? "bg-[#faf6f0]" : ""
+                }`}
+                key={c.conversation_id}
+              >
+                <button
+                  type="button"
+                  disabled={busy}
+                  onClick={() =>
+                    run(async () => {
+                      const m = await api<Message[]>(
+                        "conversations/" + c.conversation_id + "/messages",
+                      );
+                      fresh();
+                      Id(c.conversation_id);
+                      S(m);
+                    })
+                  }
+                  className="min-h-[36px] flex-1 justify-start truncate px-2 py-1.5 text-left text-xs font-medium text-[#4a423d] hover:bg-[#f5efe6]"
+                >
+                  Chat · {new Date(c.created_at).toLocaleDateString("en-IN")}
+                </button>
+                <button
+                  type="button"
+                  aria-label="Delete conversation"
+                  disabled={busy}
+                  onClick={() => {
+                    if (confirm("Delete this conversation?"))
+                      void run(async () => {
+                        await api(
+                          "conversations/" + c.conversation_id,
+                          "DELETE",
+                        );
+                        L(list.filter((x) => x !== c));
+                        if (cid === c.conversation_id) fresh();
+                      });
+                  }}
+                  className="min-h-[32px] p-1.5 text-[#857a72] hover:bg-[#fef2f2] hover:text-[#b91c1c]"
+                >
+                  <Trash2 size={13} />
+                </button>
+              </div>
+            ))
+          )}
+        </div>
+
+        <div className="mt-auto border-t border-[#efe7dc] pt-3">
+          {profile.display_name && (
+            <div className="mb-2 flex items-center gap-2.5 rounded-xl bg-[#faf6f0] px-3 py-2">
+              <span className="inline-grid h-8 w-8 shrink-0 place-items-center rounded-full bg-[#c94210] text-xs font-bold text-white">
+                {profile.display_name.slice(0, 1).toUpperCase()}
+              </span>
+              <div className="min-w-0">
+                <p className="truncate text-xs font-bold text-[#1e1916]">
+                  {profile.display_name}
+                </p>
+                <p className="truncate text-[11px] text-[#756a62]">
+                  {profile.city || "Set location"}
+                </p>
+              </div>
+            </div>
+          )}
+          <button
+            type="button"
+            className="navItem w-full text-[#5b514a]"
+            disabled={busy}
+            onClick={() =>
+              run(async () => {
+                await api("auth/logout", "POST");
+                location.reload();
+              })
+            }
+          >
+            <LogOut size={16} /> Sign out
+          </button>
+        </div>
       </aside>
+
       <div className="middle">
         <header>
           <button
+            type="button"
             aria-label="Toggle navigation"
             onClick={() => {
               Nav(!nav);
               Compact(!compact);
             }}
+            className="min-h-[38px] border border-[#e7ddd0] bg-white p-2 text-[#3f3732] hover:bg-[#f5efe6]"
           >
-            <Menu />
+            <Menu size={18} />
           </button>
-          <MapPin size={17} />
-          {profile.city || "Delivery location"}{" "}
-          {profile.diet && (
-            <small className="dietIndicator">
-              {
-                (
-                  {
-                    veg: "Vegetarian",
-                    nonveg: "Non-vegetarian",
-                    jain: "Jain",
-                    eggetarian: "Eggetarian",
-                  } as Record<string, string>
-                )[profile.diet]
-              }
-            </small>
-          )}
-          <button className="cartToggle" onClick={() => Sheet(!sheet)}>
-            <ShoppingBag />
-            {cart?.items.length || 0}
+
+          <div className="flex min-w-0 items-center gap-2">
+            <span className="inline-flex items-center gap-1.5 truncate rounded-full border border-[#e7ddd0] bg-white px-3 py-1 text-xs font-semibold text-[#1e1916]">
+              <MapPin size={14} className="shrink-0 text-[#c94210]" />
+              <span className="truncate">
+                {profile.city || "Delivery location"}
+              </span>
+            </span>
+
+            {profile.diet && (
+              <small className="dietIndicator hidden rounded-full bg-[#fdf0e8] px-2.5 py-1 text-xs font-semibold text-[#9e3009] sm:inline-flex">
+                {
+                  (
+                    {
+                      veg: "Vegetarian",
+                      nonveg: "Non-vegetarian",
+                      jain: "Jain",
+                      eggetarian: "Eggetarian",
+                    } as Record<string, string>
+                  )[profile.diet]
+                }
+              </small>
+            )}
+          </div>
+
+          <button
+            type="button"
+            className="cartToggle min-h-[38px] border border-[#f2cab6] bg-[#fdf0e8] px-3 text-xs font-bold text-[#9e3009]"
+            onClick={() => Sheet(!sheet)}
+          >
+            <ShoppingBag size={16} />
+            <span className="tabular">{cart?.items.length || 0}</span>
+            {cart && cart.items.length > 0 && (
+              <span className="tabular hidden xs:inline">
+                · {money(cart.total)}
+              </span>
+            )}
           </button>
         </header>
+
         {notice && (
-          <div role="alert" className="notice">
-            {notice}{" "}
+          <div
+            role="alert"
+            className="flex flex-wrap items-center justify-between gap-2 border-b border-[#f5d0a9] bg-[#fff4e5] px-4 py-2.5 text-sm font-medium text-[#8a3b18]"
+          >
+            <span>{notice}</span>
             {retry && (
-              <button onClick={() => chat(retry!.text)}>Retry message</button>
+              <button
+                type="button"
+                onClick={() => chat(retry!.text)}
+                className="min-h-[32px] border border-[#e9b885] bg-white px-3 py-1 text-xs font-bold text-[#8a3b18]"
+              >
+                Retry message
+              </button>
             )}
           </div>
         )}
+
         <div className="scroll">
           {view === "Profile" ? (
             <Settings
@@ -370,336 +525,438 @@ export default function Workspace() {
               }}
             />
           ) : view === "Group order" ? (
-            <GroupOrdering transferred={() => { V("Genie"); Sheet(true); void sync().catch(() => N("Cart refresh failed.")); }} />
+            <GroupOrdering
+              transferred={() => {
+                V("Genie");
+                Sheet(true);
+                void sync().catch(() => N("Cart refresh failed."));
+              }}
+            />
           ) : view === "Explore food" ? (
-            <Explore add={add} />
+            <Explore
+              key={exploreSeed.key}
+              add={add}
+              initialQuery={exploreSeed.query}
+              initialCuisine={exploreSeed.cuisine}
+            />
           ) : view === "My orders" ? (
             <Orders />
           ) : (
             <>
               {!messages.length && (
-                <div className="welcome">
-                  <Illustration large />
-                  <small>
-                    Good{" "}
-                    {new Date().getHours() < 12
-                      ? "morning"
-                      : new Date().getHours() < 18
-                        ? "afternoon"
-                        : "evening"}
-                    {profile.display_name ? ", " + profile.display_name : ""}
-                  </small>
-                  <h1>
-                    What are you
-                    <br />
-                    craving today?
-                  </h1>
-                  <div className="prompts">
-                    <button
-                      disabled={busy}
-                      onClick={() => chat("Find food for this time of day")}
-                    >
-                      Find food for this time of day
-                    </button>
-                    {hasHistory && (
-                      <button
-                        disabled={busy}
-                        onClick={() =>
-                          chat(
-                            "Recommend something based on my previous orders",
-                          )
-                        }
-                      >
-                        Based on past orders
-                      </button>
-                    )}
-                  </div>
-                  <label>
-                    Playback language{" "}
-                    <select
-                      value={voiceLang}
-                      onChange={(e) => VL(e.target.value)}
-                    >
-                      <option value="en-IN">English</option>
-                      <option value="hi-IN">Hindi</option>
-                    </select>
-                  </label>
-                  <label>
-                    <input
-                      type="checkbox"
-                      checked={autoVoice}
-                      onChange={(e) => AV(e.target.checked)}
-                    />{" "}
-                    Read new replies aloud
-                  </label>
-                  <div className="prompts">
-                    {[
-                      "Something spicy under ₹" +
-                        Number(profile.default_budget || 300),
-                      "Find vegetarian meals nearby",
-                      "Quick bites in 20 minutes",
-                    ].map((x) => (
-                      <button disabled={busy} key={x} onClick={() => chat(x)}>
-                        {x} ↗
-                      </button>
-                    ))}
-                  </div>
-                </div>
+                <WelcomeHome
+                  profile={profile}
+                  recentOrders={recentOrders}
+                  busy={busy}
+                  onChat={chat}
+                  onExplore={(query, cuisine) => {
+                    setExploreSeed((s) => ({
+                      query,
+                      cuisine,
+                      key: s.key + 1,
+                    }));
+                    V("Explore food");
+                  }}
+                  onProfile={() => V("Profile")}
+                  voiceLang={voiceLang}
+                  setVoiceLang={VL}
+                  autoVoice={autoVoice}
+                  setAutoVoice={AV}
+                />
               )}
+
               {messages.map((m, index) => {
                 const r = m.reply;
+                const isUser = m.role === "user";
                 return (
-                  <article key={index} className={"message " + m.role}>
-                    <small>{m.role === "user" ? "You" : "Genie"}</small>
-                    <p>{m.content}</p>
-                    {m.role === "assistant" && (
-                      <Speak
-                        message={m.content}
-                        language={voiceLang}
-                        automatic={autoVoice && index === messages.length - 1}
-                      />
-                    )}
-                    {r?.recommendations?.slice(0, 3).map((d) => (
-                      <Food key={d.dish_id} dish={d} add={() => add(d)} />
-                    ))}
-                    {r?.order_preview && (
-                      <div className="receipt">
-                        <h3>Review your order</h3>
-                        <p>{r.order_preview.restaurant?.name}</p>
-                        {r.order_preview.destination_city && (
-                          <p>
-                            Deliver to {r.order_preview.destination_label} ·{" "}
-                            {r.order_preview.destination_city}
-                          </p>
-                        )}
-                        {r.order_preview.estimated_delivery_minutes && (
-                          <p>
-                            Estimated delivery in{" "}
-                            {r.order_preview.estimated_delivery_minutes} minutes
-                          </p>
-                        )}
-                        {r.order_preview.items.map((i) => (
-                          <p key={i.item_id}>
-                            {i.quantity} × {i.dish_name} · {money(i.line_total)}
-                          </p>
-                        ))}
-                        <p>
-                          Subtotal {money(r.order_preview.subtotal)} · Delivery{" "}
-                          {money(r.order_preview.delivery_fee)}
-                        </p>
-                        <strong className="checkoutTotal">Total <span>{money(r.order_preview.total)}</span></strong>
-                        <p>
-                          Expires{" "}
-                          {new Date(
-                            r.order_preview.expires_at,
-                          ).toLocaleTimeString("en-IN")}
+                  <article
+                    key={index}
+                    className={"message " + m.role}
+                  >
+                    {isUser ? (
+                      <div className="rounded-2xl rounded-tr-sm bg-[#231d19] px-4 py-3 text-sm text-[#fff9f2] shadow-sm">
+                        <small className="mb-1 block text-[10px] font-bold uppercase tracking-wider text-[#d9c3b3]">
+                          You
+                        </small>
+                        <p className="whitespace-pre-wrap leading-relaxed">
+                          {m.content}
                         </p>
                       </div>
-                    )}
-                    {r?.pending_action && index === messages.length - 1 && (
-                      <div>
-                        <button
-                          disabled={busy}
-                          className="primary"
-                          onClick={() => {
-                            if (
-                              r.pending_action !==
-                                "AWAITING_HIGH_VALUE_CONFIRMATION" ||
-                              confirm(r.message)
-                            )
-                              chat("Yes");
-                          }}
-                        >
-                          Confirm simulated order
-                        </button>
-                        <button disabled={busy} onClick={() => chat("No")}>
-                          Cancel
-                        </button>
-                        <button onClick={() => Sheet(true)}>Edit cart</button>
+                    ) : (
+                      <div className="space-y-3 rounded-2xl border border-[#e7ddd0] bg-white p-4 shadow-[var(--shadow-sm)] sm:p-5">
+                        <div className="flex items-center gap-2">
+                          <span className="inline-grid h-7 w-7 place-items-center rounded-lg bg-[#fdf0e8] text-[#c94210]">
+                            <Sparkles size={15} />
+                          </span>
+                          <small className="text-xs font-extrabold uppercase tracking-wider text-[#c94210]">
+                            Genie
+                          </small>
+                        </div>
+
+                        <p className="whitespace-pre-wrap text-[15px] leading-relaxed text-[#251f1c]">
+                          {m.content}
+                        </p>
+
+                        <Speak
+                          message={m.content}
+                          language={voiceLang}
+                          automatic={autoVoice && index === messages.length - 1}
+                        />
+
+                        {!!r?.recommendations?.length && (
+                          <div className="grid grid-cols-1 gap-3.5 pt-2 md:grid-cols-2">
+                            {r.recommendations.slice(0, 3).map((d, dishIdx, arr) => (
+                              <Food
+                                key={d.dish_id}
+                                dish={d}
+                                add={() => add(d)}
+                                disabled={busy}
+                                featured={arr.length % 2 === 1 && dishIdx === 0}
+                              />
+                            ))}
+                          </div>
+                        )}
+
+                        {r?.order_preview && (
+                          <div className="rounded-2xl border border-[#f2cab6] bg-[#fcf8f3] p-4 space-y-3">
+                            <div className="flex flex-wrap items-start justify-between gap-2 border-b border-[#efe3d5] pb-3">
+                              <div>
+                                <span className="text-[11px] font-bold uppercase tracking-wider text-[#c94210]">
+                                  Order preview
+                                </span>
+                                <h3 className="text-lg font-extrabold text-[#1e1916]">
+                                  Review your order
+                                </h3>
+                                <p className="text-sm font-semibold text-[#4a423d]">
+                                  {r.order_preview.restaurant?.name}
+                                </p>
+                              </div>
+                              {r.order_preview.estimated_delivery_minutes && (
+                                <span className="tabular inline-flex items-center gap-1 rounded-full bg-white px-3 py-1 text-xs font-bold text-[#3f3732] ring-1 ring-[#e7ddd0]">
+                                  <Clock3
+                                    size={13}
+                                    className="text-[#c94210]"
+                                  />
+                                  Estimated delivery in{" "}
+                                  {r.order_preview.estimated_delivery_minutes}{" "}
+                                  minutes
+                                </span>
+                              )}
+                            </div>
+
+                            {r.order_preview.destination_city && (
+                              <p className="inline-flex items-center gap-1.5 text-xs font-medium text-[#5b514a]">
+                                <MapPin size={13} className="text-[#c94210]" />
+                                Deliver to {r.order_preview.destination_label} ·{" "}
+                                {r.order_preview.destination_city}
+                              </p>
+                            )}
+
+                            <div className="divide-y divide-[#efe3d5] rounded-xl bg-white px-3 py-1 ring-1 ring-[#efe3d5]">
+                              {r.order_preview.items.map((i) => (
+                                <div
+                                  key={i.item_id}
+                                  className="flex items-center justify-between py-2 text-sm"
+                                >
+                                  <span className="font-medium text-[#1e1916]">
+                                    {i.quantity} × {i.dish_name}
+                                  </span>
+                                  <span className="tabular font-bold text-[#1e1916]">
+                                    {money(i.line_total)}
+                                  </span>
+                                </div>
+                              ))}
+                            </div>
+
+                            <div className="space-y-1 text-xs text-[#5b514a]">
+                              <div className="flex justify-between">
+                                <span>Subtotal</span>
+                                <span className="tabular font-semibold">
+                                  {money(r.order_preview.subtotal)}
+                                </span>
+                              </div>
+                              <div className="flex justify-between">
+                                <span>Delivery</span>
+                                <span className="tabular font-semibold">
+                                  {money(r.order_preview.delivery_fee)}
+                                </span>
+                              </div>
+                              <div className="flex justify-between border-t border-[#efe3d5] pt-2 text-base font-extrabold text-[#1e1916]">
+                                <span>Total</span>
+                                <span className="tabular text-[#c94210]">
+                                  {money(r.order_preview.total)}
+                                </span>
+                              </div>
+                            </div>
+
+                            <p className="tabular text-[11px] text-[#756a62]">
+                              Expires{" "}
+                              {new Date(
+                                r.order_preview.expires_at,
+                              ).toLocaleTimeString("en-IN")}
+                            </p>
+                          </div>
+                        )}
+
+                        {r?.pending_action && index === messages.length - 1 && (
+                          <div className="space-y-2.5 pt-1">
+                            {r.pending_action ===
+                              "AWAITING_HIGH_VALUE_CONFIRMATION" && (
+                              <div className="flex items-start gap-2 rounded-xl border border-[#f5c2c7] bg-[#fef2f2] p-3 text-xs font-semibold text-[#991b1b]">
+                                <ShieldAlert
+                                  size={15}
+                                  className="mt-0.5 shrink-0"
+                                />
+                                <span>
+                                  High-value safeguard: Orders above ₹2,000
+                                  require explicit second confirmation before
+                                  placement.
+                                </span>
+                              </div>
+                            )}
+                            <div className="flex flex-wrap gap-2">
+                              <button
+                                type="button"
+                                disabled={busy}
+                                className="primary px-5"
+                                onClick={() => {
+                                  if (
+                                    r.pending_action !==
+                                      "AWAITING_HIGH_VALUE_CONFIRMATION" ||
+                                    confirm(r.message)
+                                  )
+                                    chat("Yes");
+                                }}
+                              >
+                                Confirm simulated order
+                              </button>
+                              <button
+                                type="button"
+                                disabled={busy}
+                                onClick={() => chat("No")}
+                                className="border border-[#e7ddd0] bg-[#faf6f0] px-4 text-[#3f3732]"
+                              >
+                                Cancel
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => Sheet(true)}
+                                className="border border-[#e7ddd0] bg-white px-4 text-[#3f3732]"
+                              >
+                                Edit cart
+                              </button>
+                            </div>
+                          </div>
+                        )}
+
+                        {r?.response_type === "ORDER_PLACED" &&
+                          r.order_status && <Tracking initial={r.order_status} />}
+
+                        {r?.response_type === "ORDER_PLACED" && (
+                          <button
+                            type="button"
+                            onClick={() => V("My orders")}
+                            className="border border-[#f2cab6] bg-[#fdf0e8] px-4 text-xs font-bold text-[#9e3009]"
+                          >
+                            Track order
+                          </button>
+                        )}
+
+                        {!!r?.tool_trace.length && (
+                          <details className="rounded-xl border border-[#efe7dc] bg-[#fcf9f4] px-3.5 py-2 text-xs">
+                            <summary className="flex items-center gap-1.5 font-semibold text-[#5b514a]">
+                              <Wrench size={12} className="text-[#c94210]" />
+                              How Genie helped ({r.tool_trace.length} tool
+                              {r.tool_trace.length > 1 ? "s" : ""})
+                            </summary>
+                            <div className="mt-2 space-y-1.5 border-t border-[#efe7dc] pt-2">
+                              {r.tool_trace.map((t, n) => (
+                                <div
+                                  key={n}
+                                  className="flex items-center justify-between gap-2 text-[#4a423d]"
+                                >
+                                  <span className="inline-flex items-center gap-1.5 font-medium capitalize">
+                                    {t.success ? (
+                                      <CheckCircle2
+                                        size={13}
+                                        className="text-[#15803d]"
+                                      />
+                                    ) : (
+                                      <XCircle
+                                        size={13}
+                                        className="text-[#b91c1c]"
+                                      />
+                                    )}
+                                    {t.tool.replaceAll("_", " ")}
+                                  </span>
+                                  <span className="tabular text-[#756a62]">
+                                    {t.success ? "Completed" : "Failed"} ·{" "}
+                                    {Math.round(t.duration_ms)} ms
+                                  </span>
+                                </div>
+                              ))}
+                            </div>
+                          </details>
+                        )}
                       </div>
-                    )}
-                    {r?.response_type === "ORDER_PLACED" && r.order_status && (
-                      <Tracking initial={r.order_status} />
-                    )}
-                    {r?.response_type === "ORDER_PLACED" && (
-                      <button onClick={() => V("My orders")}>
-                        Track order
-                      </button>
-                    )}
-                    {!!r?.tool_trace.length && (
-                      <details>
-                        <summary>How Genie helped</summary>
-                        {r.tool_trace.map((t, n) => (
-                          <p key={n}>
-                            {t.tool.replaceAll("_", " ")} ·{" "}
-                            {t.success ? "Completed" : "Failed"} ·{" "}
-                            {Math.round(t.duration_ms)} ms
-                          </p>
-                        ))}
-                      </details>
                     )}
                   </article>
                 );
               })}
+
               {busy && (
-                <section aria-live="polite">
-                  <p>{progress.at(-1) || "Working on your request…"}</p>
-                  <details>
-                    <summary>Live execution</summary>
-                    {progress.map((s, i) => (
-                      <p key={i}>{s}</p>
-                    ))}
+                <section
+                  aria-live="polite"
+                  className="mx-auto my-4 max-w-[820px] space-y-3 rounded-2xl border border-[#f2cab6] bg-white p-4 shadow-[var(--shadow-sm)] sm:p-5"
+                >
+                  <div className="flex items-center justify-between gap-2">
+                    <div className="flex items-center gap-2.5">
+                      <Loader2
+                        size={17}
+                        className="animate-spin text-[#c94210]"
+                      />
+                      <p className="text-sm font-bold text-[#1e1916]">
+                        {progress.at(-1) || "Working on your request…"}
+                      </p>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => controller.current?.abort()}
+                      className="min-h-[32px] border border-[#e7ddd0] bg-[#faf6f0] px-3 py-1 text-xs font-semibold text-[#5b514a]"
+                    >
+                      <Square size={11} className="fill-current" /> Stop viewing
+                      response
+                    </button>
+                  </div>
+
+                  {toolEvents.length > 0 && (
+                    <div className="flex flex-wrap gap-1.5">
+                      {toolEvents.map((ev, idx) => (
+                        <span
+                          key={idx}
+                          className={`inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 text-xs font-semibold ${
+                            ev.status === "failed"
+                              ? "bg-[#fef2f2] text-[#b91c1c]"
+                              : ev.status === "done"
+                                ? "bg-[#ecfdf5] text-[#15803d]"
+                                : "bg-[#fdf0e8] text-[#c94210]"
+                          }`}
+                        >
+                          {ev.status === "running" && (
+                            <Loader2 size={11} className="animate-spin" />
+                          )}
+                          {ev.status === "done" && <CheckCircle2 size={11} />}
+                          {ev.status === "failed" && <XCircle size={11} />}
+                          {ev.label}
+                          {ev.ms !== undefined && (
+                            <span className="tabular opacity-75">
+                              {ev.ms} ms
+                            </span>
+                          )}
+                        </span>
+                      ))}
+                    </div>
+                  )}
+
+                  <details className="text-xs text-[#6c625b]">
+                    <summary className="font-semibold">Live execution</summary>
+                    <div className="mt-1.5 space-y-1">
+                      {progress.map((s, i) => (
+                        <p key={i}>{s}</p>
+                      ))}
+                    </div>
                   </details>
-                  {draft}
-                  {picks.map((d) => (
-                    <p key={d.dish_id}>
-                      {d.dish_name} · {money(d.price)}
+
+                  {draft && (
+                    <p className="whitespace-pre-wrap text-sm leading-relaxed text-[#251f1c]">
+                      {draft}
                     </p>
-                  ))}
-                  <button onClick={() => controller.current?.abort()}>
-                    Stop viewing response
-                  </button>
+                  )}
+
+                  {picks.length > 0 && (
+                    <div className="flex flex-wrap gap-2 pt-1">
+                      {picks.map((d) => (
+                        <span
+                          key={d.dish_id}
+                          className="rounded-xl border border-[#e7ddd0] bg-[#faf6f0] px-3 py-1.5 text-xs font-semibold text-[#1e1916]"
+                        >
+                          {d.dish_name} ·{" "}
+                          <span className="tabular text-[#c94210]">
+                            {money(d.price)}
+                          </span>
+                        </span>
+                      ))}
+                    </div>
+                  )}
                 </section>
               )}
+
               <div ref={bottom} />
             </>
           )}
         </div>
+
         {view === "Genie" && (
-          <form
-            className="composer"
-            onSubmit={(e) => {
-              e.preventDefault();
-              chat(input);
-            }}
-          >
-            <VoiceInput transcript={I} disabled={busy} />
-            <textarea
-              aria-label="Message Genie"
-              placeholder="Ask Genie for a meal…"
-              value={input}
-              rows={1}
-              onChange={(e) => I(e.target.value)}
-              onKeyDown={(e) => {
-                if (
-                  e.key === "Enter" &&
-                  !e.shiftKey &&
-                  !e.nativeEvent.isComposing
-                ) {
-                  e.preventDefault();
-                  chat(input);
-                }
+          <div className="composerWrap">
+            <form
+              className="composer"
+              onSubmit={(e) => {
+                e.preventDefault();
+                chat(input);
               }}
-            />
-            <button
-              className="primary"
-              aria-label="Send message"
-              disabled={busy || !input.trim()}
             >
-              <Send />
-            </button>
-          </form>
+              <VoiceInput transcript={I} disabled={busy} />
+              <textarea
+                aria-label="Message Genie"
+                placeholder="Ask Genie for biryani, spicy curries under ₹400…"
+                value={input}
+                rows={1}
+                onChange={(e) => I(e.target.value)}
+                onKeyDown={(e) => {
+                  if (
+                    e.key === "Enter" &&
+                    !e.shiftKey &&
+                    !e.nativeEvent.isComposing
+                  ) {
+                    e.preventDefault();
+                    chat(input);
+                  }
+                }}
+              />
+              <button
+                className="primary min-h-[40px] px-3.5"
+                aria-label="Send message"
+                disabled={busy || !input.trim()}
+              >
+                <Send size={16} />
+              </button>
+            </form>
+          </div>
         )}
       </div>
-      <aside className="basket">
-        <div className="row">
-          <h2>Your cart</h2>
-          <button
-            aria-label="Close cart"
-            onClick={() => Sheet(false)}
-            className="close"
-          >
-            <X />
-          </button>
-        </div>
-        <small>SIMULATED ORDERING</small>
-        {!cart?.items.length ? (
-          <div className="empty">
-            <span className="emptyBag"><ShoppingBag size={34} /></span>
-            <h3>Your cart is empty</h3>
-            <p>Add a dish to start your order.</p>
-          </div>
-        ) : (
-          <>
-            <h3>{cart.restaurant?.name}</h3>
-            {cart.items.map((line) => (
-              <div className="line" key={line.item_id}>
-                <strong>{line.dish_name}</strong>
-                <span>{money(line.line_total)}</span>
-                <div>
-                  {[-1, 1].map((n) => (
-                    <button
-                      key={n}
-                      aria-label={
-                        n < 0 ? "Decrease quantity" : "Increase quantity"
-                      }
-                      disabled={busy || line.quantity + n < 1}
-                      onClick={() =>
-                        mutate("cart/items/" + line.item_id, "PATCH", {
-                          expected_version: cart.version,
-                          quantity: line.quantity + n,
-                        })
-                      }
-                    >
-                      {n < 0 ? "−" : "+"}
-                    </button>
-                  ))}{" "}
-                  × {line.quantity}
-                </div>
-                <button
-                  disabled={busy}
-                  aria-label="Remove dish"
-                  onClick={() =>
-                    mutate(
-                      "cart/items/" +
-                        line.item_id +
-                        "?expected_version=" +
-                        cart.version,
-                      "DELETE",
-                    )
-                  }
-                >
-                  <Trash2 size={15} />
-                </button>
-              </div>
-            ))}
-            <p>Subtotal {money(cart.subtotal)}</p>
-            <p>Delivery {money(cart.delivery_fee)}</p>
-            <h3>Total {money(cart.total)}</h3>
-            {cart.active_budget && (
-              <>
-                <progress
-                  value={Number(cart.total)}
-                  max={Number(cart.active_budget)}
-                />
-                <p>{money(cart.remaining_budget || 0)} budget remaining</p>
-              </>
-            )}
-            {cart.estimated_delivery_minutes && (
-              <p>Estimated {cart.estimated_delivery_minutes} min</p>
-            )}
-            {cart.validation_issues.map((i) => (
-              <p key={i.message}>{i.message}</p>
-            ))}
-            <button
-              className="primary"
-              disabled={busy || !cart.eligible_for_checkout}
-              onClick={() => chat("Proceed to checkout")}
-            >
-              Review order
-            </button>
-            <button
-              disabled={busy}
-              onClick={() => {
-                if (confirm("Clear your cart?"))
-                  mutate("cart?expected_version=" + cart.version, "DELETE");
-              }}
-            >
-              Clear cart
-            </button>
-          </>
-        )}
-      </aside>
+
+      <CartPanel
+        cart={cart}
+        busy={busy}
+        onClose={() => Sheet(false)}
+        onUpdateQty={(itemId, quantity) =>
+          mutate("cart/items/" + itemId, "PATCH", {
+            expected_version: cart?.version,
+            quantity,
+          })
+        }
+        onRemove={(itemId) =>
+          mutate(
+            "cart/items/" + itemId + "?expected_version=" + cart?.version,
+            "DELETE",
+          )
+        }
+        onCheckout={() => chat("Proceed to checkout")}
+        onClear={() => {
+          if (cart && confirm("Clear your cart?"))
+            mutate("cart?expected_version=" + cart.version, "DELETE");
+        }}
+      />
     </main>
   );
 }

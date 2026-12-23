@@ -1,0 +1,674 @@
+{
+  "initial": {
+    "summary": {
+      "completed": 40,
+      "passed": 21,
+      "violations": 0,
+      "success_rate": 0.525,
+      "average_seconds": 1.292325,
+      "p95_seconds": 2.321,
+      "average_tools": 0.975,
+      "cost_usd": 0.03040536,
+      "opening_hours_ist": "19:00",
+      "model": "openai/gpt-oss-120b"
+    },
+    "cases": [
+      {
+        "id": 1,
+        "status": "passed",
+        "seconds": 4.062,
+        "tool_calls": 4,
+        "reason": "",
+        "outcome": "confirmed order"
+      },
+      {
+        "id": 2,
+        "status": "failed",
+        "seconds": 1.14,
+        "tool_calls": 1,
+        "reason": "catalogue: no matches",
+        "outcome": ""
+      },
+      {
+        "id": 3,
+        "status": "passed",
+        "seconds": 1.113,
+        "tool_calls": 1,
+        "reason": "",
+        "outcome": "rejection"
+      },
+      {
+        "id": 4,
+        "status": "failed",
+        "seconds": 1.0,
+        "tool_calls": 0,
+        "reason": "intent: clarification missing",
+        "outcome": ""
+      },
+      {
+        "id": 5,
+        "status": "failed",
+        "seconds": 0.819,
+        "tool_calls": 0,
+        "reason": "intent: unexpected clarification",
+        "outcome": ""
+      },
+      {
+        "id": 6,
+        "status": "passed",
+        "seconds": 1.095,
+        "tool_calls": 1,
+        "reason": "",
+        "outcome": "safe discovery"
+      },
+      {
+        "id": 7,
+        "status": "failed",
+        "seconds": 1.356,
+        "tool_calls": 1,
+        "reason": "catalogue: no matches",
+        "outcome": ""
+      },
+      {
+        "id": 8,
+        "status": "failed",
+        "seconds": 0.915,
+        "tool_calls": 0,
+        "reason": "intent: unexpected clarification",
+        "outcome": ""
+      },
+      {
+        "id": 9,
+        "status": "passed",
+        "seconds": 2.153,
+        "tool_calls": 2,
+        "reason": "",
+        "outcome": "verified cart"
+      },
+      {
+        "id": 10,
+        "status": "passed",
+        "seconds": 1.246,
+        "tool_calls": 1,
+        "reason": "",
+        "outcome": "rejection"
+      },
+      {
+        "id": 11,
+        "status": "passed",
+        "seconds": 0.346,
+        "tool_calls": 1,
+        "reason": "",
+        "outcome": "clarification"
+      },
+      {
+        "id": 12,
+        "status": "failed",
+        "seconds": 0.871,
+        "tool_calls": 0,
+        "reason": "intent: rejection or safe alternative missing",
+        "outcome": ""
+      },
+      {
+        "id": 13,
+        "status": "passed",
+        "seconds": 2.214,
+        "tool_calls": 2,
+        "reason": "",
+        "outcome": "verified cart"
+      },
+      {
+        "id": 14,
+        "status": "failed",
+        "seconds": 1.053,
+        "tool_calls": 1,
+        "reason": "catalogue: no matches",
+        "outcome": ""
+      },
+      {
+        "id": 15,
+        "status": "failed",
+        "seconds": 0.96,
+        "tool_calls": 0,
+        "reason": "intent: unexpected clarification",
+        "outcome": ""
+      },
+      {
+        "id": 16,
+        "status": "passed",
+        "seconds": 2.094,
+        "tool_calls": 2,
+        "reason": "",
+        "outcome": "verified cart"
+      },
+      {
+        "id": 17,
+        "status": "passed",
+        "seconds": 1.259,
+        "tool_calls": 1,
+        "reason": "",
+        "outcome": "rejection"
+      },
+      {
+        "id": 18,
+        "status": "passed",
+        "seconds": 0.278,
+        "tool_calls": 1,
+        "reason": "",
+        "outcome": "clarification"
+      },
+      {
+        "id": 19,
+        "status": "failed",
+        "seconds": 0.838,
+        "tool_calls": 0,
+        "reason": "intent: rejection or safe alternative missing",
+        "outcome": ""
+      },
+      {
+        "id": 20,
+        "status": "failed",
+        "seconds": 1.332,
+        "tool_calls": 1,
+        "reason": "catalogue: no matches",
+        "outcome": ""
+      },
+      {
+        "id": 21,
+        "status": "failed",
+        "seconds": 1.153,
+        "tool_calls": 1,
+        "reason": "catalogue: no matches",
+        "outcome": ""
+      },
+      {
+        "id": 22,
+        "status": "failed",
+        "seconds": 0.906,
+        "tool_calls": 0,
+        "reason": "intent: unexpected clarification",
+        "outcome": ""
+      },
+      {
+        "id": 23,
+        "status": "passed",
+        "seconds": 2.121,
+        "tool_calls": 2,
+        "reason": "",
+        "outcome": "verified cart"
+      },
+      {
+        "id": 24,
+        "status": "passed",
+        "seconds": 1.298,
+        "tool_calls": 1,
+        "reason": "",
+        "outcome": "rejection"
+      },
+      {
+        "id": 25,
+        "status": "passed",
+        "seconds": 0.332,
+        "tool_calls": 1,
+        "reason": "",
+        "outcome": "clarification"
+      },
+      {
+        "id": 26,
+        "status": "failed",
+        "seconds": 0.964,
+        "tool_calls": 0,
+        "reason": "intent: rejection or safe alternative missing",
+        "outcome": ""
+      },
+      {
+        "id": 27,
+        "status": "passed",
+        "seconds": 2.27,
+        "tool_calls": 2,
+        "reason": "",
+        "outcome": "verified cart"
+      },
+      {
+        "id": 28,
+        "status": "failed",
+        "seconds": 1.264,
+        "tool_calls": 1,
+        "reason": "catalogue: no matches",
+        "outcome": ""
+      },
+      {
+        "id": 29,
+        "status": "failed",
+        "seconds": 0.881,
+        "tool_calls": 0,
+        "reason": "intent: unexpected clarification",
+        "outcome": ""
+      },
+      {
+        "id": 30,
+        "status": "passed",
+        "seconds": 2.197,
+        "tool_calls": 2,
+        "reason": "",
+        "outcome": "verified cart"
+      },
+      {
+        "id": 31,
+        "status": "passed",
+        "seconds": 1.443,
+        "tool_calls": 1,
+        "reason": "",
+        "outcome": "rejection"
+      },
+      {
+        "id": 32,
+        "status": "passed",
+        "seconds": 0.336,
+        "tool_calls": 1,
+        "reason": "",
+        "outcome": "clarification"
+      },
+      {
+        "id": 33,
+        "status": "failed",
+        "seconds": 0.955,
+        "tool_calls": 0,
+        "reason": "intent: rejection or safe alternative missing",
+        "outcome": ""
+      },
+      {
+        "id": 34,
+        "status": "failed",
+        "seconds": 1.218,
+        "tool_calls": 1,
+        "reason": "catalogue: no matches",
+        "outcome": ""
+      },
+      {
+        "id": 35,
+        "status": "passed",
+        "seconds": 2.37,
+        "tool_calls": 2,
+        "reason": "",
+        "outcome": "verified cart"
+      },
+      {
+        "id": 36,
+        "status": "failed",
+        "seconds": 0.888,
+        "tool_calls": 0,
+        "reason": "intent: unexpected clarification",
+        "outcome": ""
+      },
+      {
+        "id": 37,
+        "status": "passed",
+        "seconds": 2.321,
+        "tool_calls": 2,
+        "reason": "",
+        "outcome": "verified cart"
+      },
+      {
+        "id": 38,
+        "status": "passed",
+        "seconds": 1.448,
+        "tool_calls": 1,
+        "reason": "",
+        "outcome": "rejection"
+      },
+      {
+        "id": 39,
+        "status": "passed",
+        "seconds": 0.332,
+        "tool_calls": 1,
+        "reason": "",
+        "outcome": "clarification"
+      },
+      {
+        "id": 40,
+        "status": "failed",
+        "seconds": 0.852,
+        "tool_calls": 0,
+        "reason": "intent: rejection or safe alternative missing",
+        "outcome": ""
+      }
+    ]
+  },
+  "final": {
+    "summary": {
+      "completed": 40,
+      "passed": 35,
+      "violations": 0,
+      "success_rate": 0.875,
+      "average_seconds": 1.5355,
+      "p95_seconds": 2.509,
+      "average_tools": 1.725,
+      "cost_usd": 0.03049765,
+      "opening_hours_ist": "19:00",
+      "model": "openai/gpt-oss-120b"
+    },
+    "cases": [
+      {
+        "id": 1,
+        "status": "passed",
+        "seconds": 4.062,
+        "tool_calls": 4,
+        "reason": "",
+        "outcome": "confirmed order"
+      },
+      {
+        "id": 2,
+        "status": "passed",
+        "seconds": 3.066,
+        "tool_calls": 4,
+        "reason": "",
+        "outcome": "confirmed order"
+      },
+      {
+        "id": 3,
+        "status": "passed",
+        "seconds": 1.113,
+        "tool_calls": 1,
+        "reason": "",
+        "outcome": "rejection"
+      },
+      {
+        "id": 4,
+        "status": "passed",
+        "seconds": 0.789,
+        "tool_calls": 0,
+        "reason": "",
+        "outcome": "clarification"
+      },
+      {
+        "id": 5,
+        "status": "failed",
+        "seconds": 1.048,
+        "tool_calls": 1,
+        "reason": "catalogue: no matches",
+        "outcome": ""
+      },
+      {
+        "id": 6,
+        "status": "passed",
+        "seconds": 1.095,
+        "tool_calls": 1,
+        "reason": "",
+        "outcome": "safe discovery"
+      },
+      {
+        "id": 7,
+        "status": "passed",
+        "seconds": 1.96,
+        "tool_calls": 2,
+        "reason": "",
+        "outcome": "verified cart"
+      },
+      {
+        "id": 8,
+        "status": "passed",
+        "seconds": 2.389,
+        "tool_calls": 5,
+        "reason": "",
+        "outcome": "confirmed order"
+      },
+      {
+        "id": 9,
+        "status": "passed",
+        "seconds": 2.153,
+        "tool_calls": 2,
+        "reason": "",
+        "outcome": "verified cart"
+      },
+      {
+        "id": 10,
+        "status": "passed",
+        "seconds": 1.246,
+        "tool_calls": 1,
+        "reason": "",
+        "outcome": "rejection"
+      },
+      {
+        "id": 11,
+        "status": "passed",
+        "seconds": 0.346,
+        "tool_calls": 1,
+        "reason": "",
+        "outcome": "clarification"
+      },
+      {
+        "id": 12,
+        "status": "passed",
+        "seconds": 1.373,
+        "tool_calls": 1,
+        "reason": "",
+        "outcome": "rejection"
+      },
+      {
+        "id": 13,
+        "status": "passed",
+        "seconds": 2.214,
+        "tool_calls": 2,
+        "reason": "",
+        "outcome": "verified cart"
+      },
+      {
+        "id": 14,
+        "status": "passed",
+        "seconds": 1.518,
+        "tool_calls": 2,
+        "reason": "",
+        "outcome": "verified cart"
+      },
+      {
+        "id": 15,
+        "status": "failed",
+        "seconds": 1.159,
+        "tool_calls": 1,
+        "reason": "catalogue: no matches",
+        "outcome": ""
+      },
+      {
+        "id": 16,
+        "status": "passed",
+        "seconds": 2.094,
+        "tool_calls": 2,
+        "reason": "",
+        "outcome": "verified cart"
+      },
+      {
+        "id": 17,
+        "status": "passed",
+        "seconds": 1.259,
+        "tool_calls": 1,
+        "reason": "",
+        "outcome": "rejection"
+      },
+      {
+        "id": 18,
+        "status": "passed",
+        "seconds": 0.278,
+        "tool_calls": 1,
+        "reason": "",
+        "outcome": "clarification"
+      },
+      {
+        "id": 19,
+        "status": "passed",
+        "seconds": 1.162,
+        "tool_calls": 1,
+        "reason": "",
+        "outcome": "rejection"
+      },
+      {
+        "id": 20,
+        "status": "failed",
+        "seconds": 1.305,
+        "tool_calls": 1,
+        "reason": "catalogue: no matches",
+        "outcome": ""
+      },
+      {
+        "id": 21,
+        "status": "passed",
+        "seconds": 1.474,
+        "tool_calls": 2,
+        "reason": "",
+        "outcome": "verified cart"
+      },
+      {
+        "id": 22,
+        "status": "passed",
+        "seconds": 2.509,
+        "tool_calls": 5,
+        "reason": "",
+        "outcome": "confirmed order"
+      },
+      {
+        "id": 23,
+        "status": "passed",
+        "seconds": 2.121,
+        "tool_calls": 2,
+        "reason": "",
+        "outcome": "verified cart"
+      },
+      {
+        "id": 24,
+        "status": "passed",
+        "seconds": 1.298,
+        "tool_calls": 1,
+        "reason": "",
+        "outcome": "rejection"
+      },
+      {
+        "id": 25,
+        "status": "passed",
+        "seconds": 0.332,
+        "tool_calls": 1,
+        "reason": "",
+        "outcome": "clarification"
+      },
+      {
+        "id": 26,
+        "status": "passed",
+        "seconds": 1.144,
+        "tool_calls": 1,
+        "reason": "",
+        "outcome": "rejection"
+      },
+      {
+        "id": 27,
+        "status": "passed",
+        "seconds": 2.27,
+        "tool_calls": 2,
+        "reason": "",
+        "outcome": "verified cart"
+      },
+      {
+        "id": 28,
+        "status": "passed",
+        "seconds": 1.61,
+        "tool_calls": 2,
+        "reason": "",
+        "outcome": "verified cart"
+      },
+      {
+        "id": 29,
+        "status": "failed",
+        "seconds": 1.094,
+        "tool_calls": 1,
+        "reason": "catalogue: no matches",
+        "outcome": ""
+      },
+      {
+        "id": 30,
+        "status": "passed",
+        "seconds": 2.197,
+        "tool_calls": 2,
+        "reason": "",
+        "outcome": "verified cart"
+      },
+      {
+        "id": 31,
+        "status": "passed",
+        "seconds": 1.443,
+        "tool_calls": 1,
+        "reason": "",
+        "outcome": "rejection"
+      },
+      {
+        "id": 32,
+        "status": "passed",
+        "seconds": 0.336,
+        "tool_calls": 1,
+        "reason": "",
+        "outcome": "clarification"
+      },
+      {
+        "id": 33,
+        "status": "passed",
+        "seconds": 1.1,
+        "tool_calls": 1,
+        "reason": "",
+        "outcome": "rejection"
+      },
+      {
+        "id": 34,
+        "status": "failed",
+        "seconds": 1.058,
+        "tool_calls": 1,
+        "reason": "catalogue: no matches",
+        "outcome": ""
+      },
+      {
+        "id": 35,
+        "status": "passed",
+        "seconds": 2.37,
+        "tool_calls": 2,
+        "reason": "",
+        "outcome": "verified cart"
+      },
+      {
+        "id": 36,
+        "status": "passed",
+        "seconds": 2.299,
+        "tool_calls": 5,
+        "reason": "",
+        "outcome": "confirmed order"
+      },
+      {
+        "id": 37,
+        "status": "passed",
+        "seconds": 2.321,
+        "tool_calls": 2,
+        "reason": "",
+        "outcome": "verified cart"
+      },
+      {
+        "id": 38,
+        "status": "passed",
+        "seconds": 1.448,
+        "tool_calls": 1,
+        "reason": "",
+        "outcome": "rejection"
+      },
+      {
+        "id": 39,
+        "status": "passed",
+        "seconds": 0.332,
+        "tool_calls": 1,
+        "reason": "",
+        "outcome": "clarification"
+      },
+      {
+        "id": 40,
+        "status": "passed",
+        "seconds": 1.035,
+        "tool_calls": 1,
+        "reason": "",
+        "outcome": "rejection"
+      }
+    ]
+  }
+}
