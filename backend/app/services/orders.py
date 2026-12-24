@@ -22,6 +22,8 @@ MESSAGES = {
     "CART_CHANGED": "The cart changed. Request a new preview.",
     "PRICE_CHANGED": "Prices changed. Review a new preview.",
     "DELIVERY_DETAILS_CHANGED": "The delivery destination changed. Request a new preview.",
+    "DELIVERY_ADDRESS_REQUIRED": "Add a default delivery address before checkout.",
+    "DELIVERY_LOCATION_REQUIRED": "Add delivery coordinates or select a saved address with a location so Genie can estimate delivery.",
     "ORDER_NOT_FOUND": "Order not found.",
     "ORDER_NOT_CANCELLABLE": "Cancellation is only available before preparation.",
     "ORDER_ALREADY_CANCELLED": "This order has already been cancelled.",

@@ -259,6 +259,9 @@ class Turn:
             "TOOL_LIMIT": "I reached the action limit. Please check your cart before continuing.",
             "EMPTY_CART": "Add a dish before checkout.",
             "ETA_EXCEEDED": "This would miss your deadline. Try a faster option.",
+            "DELIVERY_ADDRESS_REQUIRED": "Add a default delivery address in your account settings before checkout. Your cart is unchanged.",
+            "DELIVERY_LOCATION_REQUIRED": "Add delivery coordinates to a saved address in your account settings so I can estimate delivery. Your cart is unchanged.",
+            "CHECKOUT_VALIDATION_FAILED": "I can’t verify checkout yet. Review your profile and cart eligibility, then request a new preview. Your cart is unchanged.",
             "BUDGET_AUTHORIZATION_REQUIRED": "Your saved budget is lower. Choose a cheaper option.",
             "ORDER_NOT_CANCELLABLE": "This order can no longer be cancelled.",
         }

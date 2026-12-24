@@ -1,4 +1,4 @@
-from decimal import Decimal
+from decimal import ROUND_DOWN, Decimal
 
 from app.agent.checkout import summary
 from app.agent.policy import choose, compatible
@@ -38,8 +38,13 @@ async def discover(turn, m, i, rid=None):
         if not m.results:
             return turn.ask("Which dish should I compare prices with?")
         ceiling = min(Decimal(d["price"]) for d in m.results) - Decimal(".01")
+        if p.budget is not None:
+            per_portion = (p.budget / max(p.quantity, 1)).quantize(
+                Decimal(".01"), rounding=ROUND_DOWN
+            )
+            ceiling = min(ceiling, per_portion)
         args.update(
-            max_price=str(min(ceiling, p.budget) if p.budget is not None else ceiling),
+            max_price=str(ceiling),
             sort_by="price_asc",
         )
     if not rid and (i.same_restaurant or i.action == "menu" or p.restaurant):
@@ -76,10 +81,31 @@ async def discover(turn, m, i, rid=None):
     m.results = [public(d) for d in dishes if compatible(d, p)]
     m.last_results["matches"] = found["total"]
     if not m.results:
-        turn.say(
-            "RECOMMENDATIONS",
-            "I found no matching dishes. Try a different cuisine or spice level.",
-        )
+        if i.cheaper:
+            quantity = max(p.quantity, 1)
+            per_portion = (
+                (p.budget / quantity).quantize(Decimal(".01"), rounding=ROUND_DOWN)
+                if p.budget is not None
+                else None
+            )
+            budget = (
+                f" under ₹{per_portion} each"
+                if per_portion is not None
+                else " below the current dish price"
+            )
+            eta = f", within {p.eta} minutes" if p.eta else ""
+            allergies = f", avoiding {', '.join(p.allergens)}" if p.allergens else ""
+            turn.say(
+                "RECOMMENDATIONS",
+                f"I couldn’t find a cheaper eligible dish for {quantity} "
+                f"portion{'s' if quantity != 1 else ''}{budget}{eta}{allergies}. "
+                "Your cart is unchanged.",
+            )
+        else:
+            turn.say(
+                "RECOMMENDATIONS",
+                "I found no matching dishes. Try a different cuisine or spice level.",
+            )
         return None
     return m.results
 

@@ -5,6 +5,7 @@ from unittest.mock import AsyncMock
 
 import pytest
 
+from app.agent.actions import discover
 from app.agent.memory import meal_queries, recall
 from app.agent.policy import APPROVE, DENY, merge, normalized, parse_literals, permitted
 from app.agent.types import Intent, Memory, Preferences
@@ -48,6 +49,43 @@ def test_delivery_wording_does_not_select_a_restaurant():
     assert preferences.budget == Decimal("299.99")
     assert preferences.eta == 30
     assert preferences.allergens == ["peanuts"]
+
+
+@pytest.mark.asyncio
+async def test_cheaper_search_uses_budget_per_requested_portion():
+    memory = Memory(
+        preferences=Preferences(
+            diet="veg",
+            allergens=["peanuts"],
+            budget=Decimal("299.99"),
+            eta=30,
+            quantity=2,
+        ),
+        results=[{"price": "228.00"}],
+        cart={"items": [{"dish_name": "Veg Manchurian", "unit_price": "228.00"}]},
+    )
+    calls = []
+    messages = []
+    turn = SimpleNamespace(
+        tools=SimpleNamespace(
+            call=AsyncMock(
+                side_effect=lambda name, **kwargs: (
+                    calls.append((name, kwargs)) or {"items": [], "total": 0}
+                )
+            )
+        ),
+        say=lambda kind, message: messages.append((kind, message)),
+    )
+    result = await discover(turn, memory, Intent(action="search", cheaper=True))
+    assert result is None
+    search, arguments = calls[0]
+    assert search == "search_restaurants"
+    assert arguments["max_price"] == "149.99"
+    assert arguments["max_eta_minutes"] == 30
+    assert arguments["excluded_allergens"] == ["peanuts"]
+    assert messages[0][0] == "RECOMMENDATIONS"
+    assert "for 2 portions under ₹149.99 each" in messages[0][1]
+    assert "cart is unchanged" in messages[0][1]
 
 
 @pytest.mark.parametrize("mode", ["usual", "recommend"])

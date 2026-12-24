@@ -84,11 +84,11 @@ async def verify_cart(db, user, cart, rows, settings, clock, confirmation=None):
     if view.validation_issues:
         issue = view.validation_issues[0]
         raise CartError(issue.code, dish_id=issue.dish_id)
-    if (
-        not target
-        or not view.eligible_for_checkout
-        or view.estimated_delivery_minutes is None
-    ):
+    if target is None:
+        raise OrderError("DELIVERY_ADDRESS_REQUIRED")
+    if view.estimated_delivery_minutes is None:
+        raise OrderError("DELIVERY_LOCATION_REQUIRED")
+    if not view.eligible_for_checkout:
         raise OrderError("CHECKOUT_VALIDATION_FAILED")
     if confirmation and (
         snapshot != previous

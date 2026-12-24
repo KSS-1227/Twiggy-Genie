@@ -12,6 +12,7 @@ import {
 } from "lucide-react";
 import { api, Profile } from "../lib/commerce";
 import { Brand } from "./food";
+import { AddressForm } from "./address-form";
 
 export function Login({ done }: { done: () => Promise<void> }) {
   const [signup, S] = useState(false);
@@ -399,17 +400,17 @@ export function Settings({
           </div>
         )}
 
-        <form
+        <AddressForm
           key={edit?.id || "new"}
-          className="grid gap-3 border-t border-[#efe7dc] pt-4"
-          onSubmit={async (e) => {
-            e.preventDefault();
-            const d = Object.fromEntries(new FormData(e.currentTarget));
+          initial={edit}
+          city={profile.city}
+          onCancel={edit ? () => E(null) : undefined}
+          onSave={async (address) => {
             try {
               await api(
                 "addresses" + (edit ? "/" + edit.id : ""),
                 edit ? "PATCH" : "POST",
-                { ...d, is_default: d.is_default === "on" },
+                address,
               );
               E(null);
               await load();
@@ -418,55 +419,7 @@ export function Settings({
               M("Check the address and coordinates.");
             }
           }}
-        >
-          <h3 className="text-sm font-bold text-[#1e1916]">
-            {edit ? `Edit "${edit.label}"` : "Add a new address"}
-          </h3>
-          <div className="grid gap-3 sm:grid-cols-2">
-            {[
-              ["label", "Label (e.g. Home, Work)"],
-              ["details", "Street & landmark"],
-              ["city", "City"],
-              ["latitude", "Latitude"],
-              ["longitude", "Longitude"],
-            ].map(([k, text]) => (
-              <label key={k}>
-                {text}
-                <input
-                  required
-                  name={k}
-                  defaultValue={String(
-                    edit?.[k as keyof Address] ??
-                      (k === "city" ? profile.city : "") ??
-                      "",
-                  )}
-                />
-              </label>
-            ))}
-          </div>
-          <div className="flex flex-wrap items-center justify-between gap-3 pt-1">
-            <label className="!flex items-center gap-2 font-medium">
-              <input
-                type="checkbox"
-                name="is_default"
-                defaultChecked={edit?.is_default}
-              />
-              Default address
-            </label>
-            <div className="flex gap-2">
-              {edit && (
-                <button
-                  type="button"
-                  onClick={() => E(null)}
-                  className="border border-[#e7ddd0] bg-white px-4"
-                >
-                  Cancel edit
-                </button>
-              )}
-              <button className="primary px-5">Save address</button>
-            </div>
-          </div>
-        </form>
+        />
       </div>
     </section>
   );

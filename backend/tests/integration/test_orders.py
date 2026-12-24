@@ -1,5 +1,5 @@
 import asyncio
-from datetime import timedelta
+from datetime import UTC, datetime, timedelta
 from uuid import uuid4
 
 import pytest
@@ -10,6 +10,7 @@ from app.core.config import Settings
 from app.main import logger
 from app.models import (
     STATUSES,
+    Address,
     Cart,
     CartItem,
     Dish,
@@ -176,6 +177,65 @@ async def test_requires_proof(shop):
     c.headers.clear()
     assert (await c.post(PREVIEW)).status_code == 401
     assert (await c.get(ORDERS)).status_code == 401
+
+
+async def test_regular_checkout_address_requirement_and_retry(shop, api, db):
+    _, d = shop
+    d.price_paise = 22800
+    await db.commit()
+    _, settings = api
+    now = lambda: datetime.now(UTC)
+    account = User(user_type="regular", supabase_id=uuid4())
+    db.add(account)
+    await db.flush()
+    account.profile = Profile(
+        city="Mumbai", diet="veg", allergens=["peanuts"], default_budget_paise=30000
+    )
+    await db.commit()
+    user_id = account.id
+    user = Principal(user_id=user_id, user_type="regular")
+    await cart_operation(
+        db, user, settings, now(), "add", Add(dish_id=d.id)
+    )
+
+    with pytest.raises(orders.OrderError) as missing:
+        await checkout.preview(db, user, settings, now)
+    assert missing.value.code == "DELIVERY_ADDRESS_REQUIRED"
+    assert await db.scalar(sa.select(sa.func.count()).select_from(Order)) == 0
+
+    address = Address(
+        user_id=user_id,
+        label="Home",
+        details="Flat 9",
+        city="Mumbai",
+        latitude=19.01,
+        longitude=73.0,
+        is_default=True,
+    )
+    db.add(address)
+    await db.commit()
+    quote = await checkout.preview(db, user, settings, now)
+    address.details = "Flat 10"
+    await db.commit()
+    with pytest.raises(orders.OrderError) as stale:
+        await checkout.place(
+            db, user, settings, now, quote.confirmation_id, "stale-address"
+        )
+    assert stale.value.code == "DELIVERY_DETAILS_CHANGED"
+    assert await db.scalar(sa.select(sa.func.count()).select_from(Order)) == 0
+
+    quote = await checkout.preview(db, user, settings, now)
+    first = await checkout.place(
+        db, user, settings, now, quote.confirmation_id, "interrupted-request"
+    )
+    retry = await checkout.place(
+        db, user, settings, now, quote.confirmation_id, "interrupted-request"
+    )
+    assert first.order_id == retry.order_id and retry.status == "PLACED"
+    count = await db.scalar(
+        sa.select(sa.func.count()).select_from(Order).where(Order.user_id == user_id)
+    )
+    assert count == 1
 
 
 async def test_expiry_and_replacement(shop, instant):
