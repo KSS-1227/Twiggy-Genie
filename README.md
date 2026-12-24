@@ -28,7 +28,25 @@ Enable EVAL_ENABLED=true on the competition service. Send the following JSON to 
 
     {"city":"Mumbai","diet":"veg","allergens":["peanuts"],"budget":500}
 
-Select Streamable HTTP in MCP Inspector or a compatible SDK. Enter the backend URL ending in /mcp and send the returned token in the Authorization header as Bearer followed by a space and the token. Initialize the session and list tools to obtain their input and output schemas. Preview the cart and request explicit user approval before placing an order. Totals above ₹2,000 require an additional acknowledgement.
+Select Streamable HTTP in MCP Inspector or a compatible SDK. Enter the backend URL ending in /mcp and send the returned token in the Authorization header as Bearer followed by a space and the token. Initialize the session and list tools to obtain their input and output schemas.
+
+The MCP server exposes these tools:
+- **search_restaurants** — Find restaurants and dishes by city, cuisine, diet, price, spice and delivery time
+- **get_menu** — List dishes for a specific restaurant
+- **add_to_cart** — Add a dish to the cart
+- **view_cart** — View cart contents and totals
+- **update_cart_item** — Change quantity of a cart item
+- **replace_cart_item** — Swap one cart item for another
+- **remove_from_cart** — Remove an item from cart
+- **clear_cart** — Empty the entire cart
+- **preview_order** — Verify cart and get a checkout confirmation token
+- **confirm_high_value_order** — Acknowledge orders above ₹2,000 before placement
+- **place_order** — Place an order using a valid confirmation token
+- **track_order** — Check order status and delivery timeline
+- **cancel_order** — Cancel an eligible order
+- **get_order_history** — List past orders
+
+Preview the cart and request explicit user approval before placing an order. Totals above ₹2,000 require an additional acknowledgement.
 
 ## Production verification
 
