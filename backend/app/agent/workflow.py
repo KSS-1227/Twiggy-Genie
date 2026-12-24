@@ -95,6 +95,7 @@ class Turn:
         self.answer = Answer(conversation_id=row.id, message="")
         self.tools = Tools(self.settings, bearer, key, self.answer)
         self.resuming = False
+        self.accepting_resume = False
         self.edit = False
 
     def say(self, kind, message):
@@ -115,6 +116,7 @@ class Turn:
         m = state["memory"]
         if self.text in policy.APPROVE:
             if not m.pending and m.resume and m.resume.action == "search":
+                self.accepting_resume = True
                 return {"route": "merge", "intent": m.resume}
             return {"route": "approval"}
         if self.text in policy.DENY:
@@ -166,7 +168,15 @@ class Turn:
         m.resume = None
         m.intent, m.language = i.action, i.language
         try:
+            prior_eta = m.preferences.eta
             m.preferences = policy.merge(m.preferences, i, self.text)
+            if (
+                self.accepting_resume
+                and i.action == "search"
+                and i.eta is not None
+                and i.eta > (prior_eta or 0)
+            ):
+                m.preferences.eta = i.eta
         except ValueError:
             self.ask("What positive budget should I use?")
         return {"memory": m, "intent": i}

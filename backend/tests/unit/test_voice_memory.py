@@ -5,11 +5,11 @@ from unittest.mock import AsyncMock
 
 import pytest
 
-from app.agent.actions import discover
+from app.agent.actions import change, discover
 from app.agent.memory import meal_queries, recall
 from app.agent.policy import APPROVE, DENY, merge, normalized, parse_literals, permitted
 from app.agent.types import Intent, Memory, Preferences
-from app.agent.workflow import literal
+from app.agent.workflow import Turn, literal
 
 
 def test_hinglish_constraints_and_approval():
@@ -86,6 +86,138 @@ async def test_cheaper_search_uses_budget_per_requested_portion():
     assert messages[0][0] == "RECOMMENDATIONS"
     assert "for 2 portions under ₹149.99 each" in messages[0][1]
     assert "cart is unchanged" in messages[0][1]
+
+
+@pytest.mark.asyncio
+async def test_eta_extension_is_offered_only_as_an_unapproved_proposal():
+    memory = Memory(
+        preferences=Preferences(
+            diet="veg", allergens=["peanuts"], budget=Decimal(300), eta=30
+        )
+    )
+    calls = []
+    messages = []
+    tools = SimpleNamespace(
+        call=AsyncMock(
+            side_effect=[
+                {"items": [], "total": 0, "suggestions": ["increase_eta"]},
+                {"items": [{"dish_id": "D1"}], "total": 1, "suggestions": []},
+            ]
+        )
+    )
+    original_call = tools.call
+
+    async def record_call(name, **kwargs):
+        calls.append((name, kwargs))
+        return await original_call(name, **kwargs)
+
+    tools.call = record_call
+    turn = SimpleNamespace(
+        tools=tools,
+        ask=lambda text: messages.append(text),
+        say=lambda *_: None,
+    )
+    result = await discover(turn, memory, Intent(action="search"))
+    assert result is None
+    assert memory.preferences.eta == 30
+    assert memory.resume == Intent(action="search", eta=60)
+    assert calls[1][1]["max_eta_minutes"] == 60
+    assert calls[1][1]["diet"] == "veg"
+    assert calls[1][1]["excluded_allergens"] == ["peanuts"]
+    assert calls[1][1]["max_price"] == "300"
+    assert "eligible options within 60 minutes" in messages[0]
+    assert "fastest eligible option is estimated at 60 minutes" not in messages[0]
+
+
+@pytest.mark.asyncio
+async def test_eta_extension_never_suggests_a_limit_without_an_eligible_match():
+    memory = Memory(
+        preferences=Preferences(diet="veg", allergens=["peanuts"], eta=30)
+    )
+    calls = []
+    messages = []
+    tools = SimpleNamespace(
+        call=AsyncMock(
+            side_effect=[
+                {"items": [], "total": 0, "suggestions": ["increase_eta"]},
+                {"items": [], "total": 0, "suggestions": []},
+                {"items": [{"eta_minutes": 255}], "total": 1, "suggestions": []},
+                {"items": [{"eta_minutes": 255}], "total": 1, "suggestions": []},
+            ]
+        )
+    )
+    original_call = tools.call
+
+    async def record_call(name, **kwargs):
+        calls.append((name, kwargs))
+        return await original_call(name, **kwargs)
+
+    tools.call = record_call
+    turn = SimpleNamespace(
+        tools=tools,
+        ask=lambda text: messages.append(text),
+        say=lambda *_: None,
+    )
+    await discover(turn, memory, Intent(action="search"))
+    assert calls[1][1]["max_eta_minutes"] == 60
+    assert calls[2][1]["max_eta_minutes"] == 1440
+    assert calls[3][1]["max_eta_minutes"] == 255
+    assert memory.resume == Intent(action="search", eta=255)
+    assert "255 minutes" in messages[0] and "60 minutes" not in messages[0]
+
+
+@pytest.mark.asyncio
+async def test_accepting_an_eta_proposal_updates_conversation_limit():
+    turn = Turn.__new__(Turn)
+    turn.text = "yes"
+    turn.accepting_resume = False
+    turn.resuming = False
+    memory = Memory(preferences=Preferences(eta=30), resume=Intent(action="search", eta=60))
+    state = await turn.understand({"memory": memory})
+    assert state["route"] == "merge" and turn.accepting_resume
+    turn.merge({"memory": memory, "intent": state["intent"]})
+    assert memory.preferences.eta == 60 and memory.resume is None
+
+
+@pytest.mark.asyncio
+async def test_accepted_eta_limit_is_written_to_cart_without_relaxing_other_rules():
+    dish = {
+        "dish_id": "D1",
+        "dish_name": "Vegetable Bowl",
+        "restaurant_id": "R1",
+        "restaurant_name": "Kitchen",
+        "price": "150.00",
+        "diet": "veg",
+        "allergens": [],
+        "spice": "mild",
+    }
+    memory = Memory(
+        preferences=Preferences(
+            diet="veg", allergens=["peanuts"], budget=Decimal(300), eta=60
+        ),
+        results=[dish],
+        cart={"version": 3, "max_eta_minutes": 30, "items": [], "restaurant": None},
+    )
+    updated = {
+        "version": 4,
+        "items": [{"item_id": "I1", "dish_id": "D1", "dish_name": "Vegetable Bowl", "quantity": 1}],
+        "total": "150.00",
+        "delivery_fee": "0.00",
+    }
+    tools = SimpleNamespace(call=AsyncMock(return_value=updated))
+    turn = SimpleNamespace(
+        tools=tools,
+        text="add the first option",
+        say=lambda *_: None,
+        ask=lambda *_: None,
+        answer=SimpleNamespace(cart=None),
+        resuming=False,
+    )
+    await change(turn, memory, Intent(action="add", ordinal=1))
+    args = tools.call.await_args.kwargs
+    assert args["max_eta_minutes"] == 60
+    assert args["budget"] == "300"
+    assert memory.preferences.allergens == ["peanuts"]
 
 
 @pytest.mark.parametrize("mode", ["usual", "recommend"])

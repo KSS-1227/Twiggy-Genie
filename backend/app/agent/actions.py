@@ -3,6 +3,7 @@ from decimal import ROUND_DOWN, Decimal
 from app.agent.checkout import summary
 from app.agent.policy import choose, compatible
 from app.agent.transport import ToolFailure, public
+from app.agent.types import Intent
 
 
 def filters(p):
@@ -101,10 +102,64 @@ async def discover(turn, m, i, rid=None):
                 f"portion{'s' if quantity != 1 else ''}{budget}{eta}{allergies}. "
                 "Your cart is unchanged.",
             )
+        elif p.eta and p.eta < 1440 and "increase_eta" in found["suggestions"]:
+            proposed_limit = min(1440, p.eta + 30)
+            async def search_at(limit, sort_by=None):
+                proposed_args = {**args, "max_eta_minutes": limit}
+                if sort_by:
+                    proposed_args["sort_by"] = sort_by
+                if rid:
+                    return await turn.tools.call(
+                        "get_menu",
+                        restaurant_id=rid,
+                        query=query,
+                        limit=50,
+                        offset=0,
+                        **proposed_args,
+                    )
+                return await turn.tools.call(
+                    "search_restaurants",
+                    query=p.restaurant or query,
+                    limit=50,
+                    offset=0,
+                    **proposed_args,
+                )
+
+            proposed = await search_at(proposed_limit)
+            has_matches_at_step = bool(proposed["total"])
+            if not proposed["total"]:
+                broad = await search_at(1440, "fastest")
+                fastest = [
+                    row["eta_minutes"]
+                    for row in broad["items"]
+                    if row.get("eta_minutes") is not None
+                ]
+                if fastest:
+                    proposed_limit = min(fastest)
+                    proposed = await search_at(proposed_limit, "fastest")
+            if proposed["total"]:
+                m.resume = Intent(action="search", eta=proposed_limit)
+                if has_matches_at_step:
+                    turn.ask(
+                        f"I found no eligible dishes within your {p.eta}-minute limit "
+                        f"at your saved location. There are eligible options within "
+                        f"{proposed_limit} minutes. Would you like me to raise your "
+                        f"limit to {proposed_limit} minutes and show them?"
+                    )
+                else:
+                    turn.ask(
+                        f"I found no eligible dishes within your {p.eta}-minute limit "
+                        f"at your saved location. The fastest eligible option is "
+                        f"estimated at {proposed_limit} minutes. Would you like me "
+                        f"to raise your limit to {proposed_limit} minutes and show it?"
+                    )
         else:
             turn.say(
                 "RECOMMENDATIONS",
-                "I found no matching dishes. Try a different cuisine or spice level.",
+                f"I found no eligible dishes within your {p.eta}-minute limit "
+                "at your saved location. Your limit remains unchanged."
+                if p.eta
+                else "I found no matching dishes. Try a different cuisine or spice level.",
             )
         return None
     return m.results
@@ -230,9 +285,7 @@ async def change(turn, m, i):
         if p.budget is not None:
             args["budget"] = str(p.budget)
         if p.eta:
-            args["max_eta_minutes"] = min(
-                p.eta, (cart or {}).get("max_eta_minutes") or p.eta
-            )
+            args["max_eta_minutes"] = p.eta
     name = {
         "add": "add_to_cart",
         "replace": "replace_cart_item",
