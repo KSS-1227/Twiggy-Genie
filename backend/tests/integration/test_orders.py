@@ -638,6 +638,49 @@ async def test_delivery_deadline_rechecked(shop, instant):
     error(await client.post(ORDERS, json={"confirmation_id": token}), "ETA_EXCEEDED")
 
 
+async def test_changed_default_location_recalculates_eta_and_keeps_limit(shop):
+    client, dish = shop
+    searched = ok(
+        await client.get(
+            f"/api/dishes/{dish.id}", params={"max_eta_minutes": 30}
+        )
+    )
+    assert searched["location_source"] == "city_reference"
+    assert searched["eta_minutes"] <= 30
+
+    added = ok(
+        await client.post(
+            "/api/cart/items",
+            json={"dish_id": str(dish.id), "max_eta_minutes": 30},
+        )
+    )
+    assert added["estimated_delivery_minutes"] <= 30
+    address = await client.post(
+        "/api/addresses",
+        json=ADDRESS | {"latitude": 19.0, "longitude": 73.1},
+    )
+    assert address.status_code == 201
+
+    cart = ok(await client.get("/api/cart"))
+    assert cart["location_source"] == "address"
+    assert cart["estimated_delivery_minutes"] > 30
+    searched_after_address = ok(
+        await client.get(
+            f"/api/dishes/{dish.id}", params={"max_eta_minutes": 60}
+        )
+    )
+    assert searched_after_address["location_source"] == "address"
+    assert searched_after_address["eta_minutes"] == cart["estimated_delivery_minutes"]
+    preview_response = await client.post(ORDERS + "/preview")
+    assert preview_response.status_code == 409
+    error_payload = preview_response.json()["error"]
+    assert error_payload["code"] == "ETA_EXCEEDED"
+    assert error_payload["details"]["estimated_delivery_minutes"] == cart[
+        "estimated_delivery_minutes"
+    ]
+    assert error_payload["details"]["eta_limit_minutes"] == 30
+
+
 async def test_equal_total_price_swap(shop, db):
     client, dish = shop
     second = Dish(

@@ -234,7 +234,9 @@ async def test_location_priority_and_isolation(catalogue):
     assert (await client.patch("/api/profile", json={"city": None})).status_code == 200
     unknown = await get(client, path)
     assert unknown["eta_minutes"] is None and unknown["location_source"] == "unknown"
-    assert not (await get(client, max_eta_minutes=60))["items"]
+    unknown_eta = await client.get(path, params={"max_eta_minutes": 60})
+    assert unknown_eta.status_code == 409
+    assert unknown_eta.json()["error"]["code"] == "ETA_UNKNOWN"
 
 
 async def test_sort_pages_and_availability(catalogue):

@@ -8,7 +8,6 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.config import Settings
 from app.core.money import to_paise, to_rupees
-from app.core.normalization import key
 from app.models import Address, Profile
 from app.models import Dish as D
 from app.models import Restaurant as R
@@ -20,7 +19,14 @@ from app.schemas.catalogue import (
     Search,
 )
 from app.schemas.identity import Principal
-from app.services.delivery import haversine, is_open, locate, travel_minutes
+from app.services.cart_rules import CartError
+from app.services.delivery import (
+    delivery_city,
+    haversine,
+    is_open,
+    locate,
+    travel_minutes,
+)
 from app.services.policy import FoodPolicy, Spending
 
 
@@ -89,9 +95,7 @@ async def context(db, uid, q, settings, now, rid):
     address = await db.scalar(
         sa.select(Address).where(Address.user_id == uid, Address.is_default)
     )
-    city = q.city or (
-        key(profile.city) if profile.city else key(address.city) if address else None
-    )
+    city = delivery_city(profile.city, address.city if address else None, q.city)
     # Read only location and hours for the chosen city. Its centroid must not
     # depend on which dishes, hours or restaurants match the search.
     stmt = sa.select(R.id, R.city, R.latitude, R.longitude, R.available, R.hours).where(
@@ -317,6 +321,8 @@ async def search(
     profile, location, trips = await context(
         db, user.user_id, q, settings, now, restaurant_id
     )
+    if q.max_eta_minutes is not None and location.point is None:
+        raise CartError("ETA_UNKNOWN", location_source=location.source)
     spending = Spending.resolve(profile, q)
     policy = FoodPolicy.resolve(profile, q)
     items = []

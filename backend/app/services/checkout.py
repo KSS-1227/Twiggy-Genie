@@ -83,11 +83,20 @@ async def verify_cart(db, user, cart, rows, settings, clock, confirmation=None):
             raise OrderError("DELIVERY_DETAILS_CHANGED")
     if view.validation_issues:
         issue = view.validation_issues[0]
-        raise CartError(issue.code, dish_id=issue.dish_id)
+        details = {"dish_id": issue.dish_id} if issue.dish_id else {}
+        if issue.code == "ETA_EXCEEDED":
+            details.update(
+                estimated_delivery_minutes=view.estimated_delivery_minutes,
+                eta_limit_minutes=limits.eta_limit(basket.now),
+                deliver_by=limits.deadline,
+            )
+        elif issue.code == "ETA_UNKNOWN":
+            details["location_source"] = view.location_source
+        raise CartError(issue.code, **details)
     if target is None:
         raise OrderError("DELIVERY_ADDRESS_REQUIRED")
     if view.estimated_delivery_minutes is None:
-        raise OrderError("DELIVERY_LOCATION_REQUIRED")
+        raise CartError("ETA_UNKNOWN", location_source=view.location_source)
     if not view.eligible_for_checkout:
         raise OrderError("CHECKOUT_VALIDATION_FAILED")
     if confirmation and (

@@ -10,6 +10,14 @@ IST = timezone(timedelta(hours=5, minutes=30))
 type Point = tuple[float, float]
 
 
+def delivery_city(profile_city, address_city=None, requested_city=None):
+    """Resolve the city used for delivery estimates consistently across flows."""
+    for city in (requested_city, address_city, profile_city):
+        if city and key(city):
+            return key(city)
+    return None
+
+
 def clock() -> datetime:
     return datetime.now(UTC)
 

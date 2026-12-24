@@ -235,6 +235,13 @@ class Turn:
                         self.answer.cart = await actions.cart_view(self, m)
                     if err.code == "BUDGET_EXCEEDED":
                         m.resume = Intent(action="search", cheaper=bool(m.results))
+                    if err.code == "ETA_EXCEEDED":
+                        limit = err.details.get("eta_limit_minutes")
+                        m.resume = (
+                            Intent(action="search", eta=limit)
+                            if isinstance(limit, int) and limit > 0
+                            else None
+                        )
                     self.failure(err)
         except Exception:  # noqa: BLE001
             if not self.answer.message:
@@ -251,6 +258,29 @@ class Turn:
                 f"That would exceed your budget by ₹{over}. Would you like a cheaper option?"
             )
             return
+        if err.code == "ETA_EXCEEDED":
+            estimated = err.details.get("estimated_delivery_minutes")
+            limit = err.details.get("eta_limit_minutes")
+            if isinstance(estimated, int) and isinstance(limit, int):
+                if limit < 1:
+                    self.ask(
+                        f"The estimated delivery time is {estimated} minutes, but "
+                        "your delivery deadline has passed. Set a later deadline "
+                        "before I search for options."
+                    )
+                    return
+                self.ask(
+                    f"Using your saved delivery location, estimated delivery is "
+                    f"{estimated} minutes, over your {limit}-minute limit. "
+                    "Would you like me to search for an eligible faster option?"
+                )
+                return
+        if err.code == "ETA_UNKNOWN":
+            self.ask(
+                "I can’t calculate delivery time from your saved location. "
+                "Please confirm or update your delivery location, then I can check again."
+            )
+            return
         messages = {
             "ALLERGEN_CONFLICT": "That dish conflicts with an excluded allergen. Try another matching dish.",
             "DIET_CONFLICT": "That item conflicts with your dietary requirements. Try another match.",
@@ -258,7 +288,8 @@ class Turn:
             "CART_VERSION_CONFLICT": "Your cart changed. Review the refreshed cart before trying again.",
             "TOOL_LIMIT": "I reached the action limit. Please check your cart before continuing.",
             "EMPTY_CART": "Add a dish before checkout.",
-            "ETA_EXCEEDED": "This would miss your deadline. Try a faster option.",
+            "ETA_EXCEEDED": "This would miss your delivery time limit. I can look for an eligible faster option.",
+            "ETA_UNKNOWN": "I can’t calculate delivery time from your saved location. Please confirm or update your delivery location before checkout.",
             "DELIVERY_ADDRESS_REQUIRED": "Add a default delivery address in your account settings before checkout. Your cart is unchanged.",
             "DELIVERY_LOCATION_REQUIRED": "Add delivery coordinates to a saved address in your account settings so I can estimate delivery. Your cart is unchanged.",
             "CHECKOUT_VALIDATION_FAILED": "I can’t verify checkout yet. Review your profile and cart eligibility, then request a new preview. Your cart is unchanged.",

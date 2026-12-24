@@ -22,6 +22,7 @@ MESSAGES = {
     "INVALID_QUANTITY": "Choose a positive whole quantity within the configured limit.",
     "CART_VERSION_CONFLICT": "The cart has changed. Reload it and retry.",
     "ETA_EXCEEDED": "Delivery cannot be estimated within the requested deadline.",
+    "ETA_UNKNOWN": "Delivery time cannot be calculated from the available location.",
     "IDEMPOTENCY_CONFLICT": "This key was used for another request. Use a new key.",
     "CART_ITEM_NOT_FOUND": "The requested cart item was not found.",
     "INACTIVE_USER": "This account is not available.",
@@ -168,8 +169,11 @@ class Basket:
                     distance, self.speed
                 )
             deadline = limits.eta_limit(self.now)
-            if deadline is not None and (eta is None or eta > deadline):
-                flag("ETA_EXCEEDED")
+            if deadline is not None:
+                if eta is None:
+                    flag("ETA_UNKNOWN")
+                elif eta > deadline:
+                    flag("ETA_EXCEEDED")
         amount = self.total(selections)
         budget = limits.budget(self.profile)
         if budget is not None and amount > budget:

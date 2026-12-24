@@ -8,7 +8,6 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.config import Settings
 from app.core.money import to_rupees
-from app.core.normalization import key
 from app.models import (
     Address,
     Cart,
@@ -33,7 +32,7 @@ from app.schemas.catalogue import Search
 from app.schemas.identity import Principal
 from app.services.cart_rules import Basket, CartError, Limits, Product, Selection, money
 from app.services.catalogue import search
-from app.services.delivery import locate
+from app.services.delivery import delivery_city, locate
 from app.services.policy import FoodPolicy
 
 
@@ -59,8 +58,7 @@ async def load_basket(db, uid, ids, settings, now):
     address = await db.scalar(
         sa.select(Address).where(Address.user_id == uid, Address.is_default)
     )
-    cities = {key(v) for v in (profile.city, address.city if address else None) if v}
-    city = next(iter(cities)) if len(cities) == 1 else None
+    city = delivery_city(profile.city, address.city if address else None)
     location = locate(Search(), city, address, settings.city_references, [])
     if products and city and not location.point:
         stmt = sa.select(
@@ -229,9 +227,11 @@ async def reject(
     if issue.code == "ETA_EXCEEDED":
         details.update(
             estimated_delivery_minutes=view.estimated_delivery_minutes,
-            max_eta_minutes=limits.minutes,
+            eta_limit_minutes=limits.eta_limit(basket.now),
             deliver_by=limits.deadline,
         )
+    if issue.code == "ETA_UNKNOWN":
+        details["location_source"] = view.location_source
     if target and issue.code in {
         "BUDGET_EXCEEDED",
         "DIET_CONFLICT",
