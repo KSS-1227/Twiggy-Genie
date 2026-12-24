@@ -405,6 +405,11 @@ export function Settings({
           initial={edit}
           city={profile.city}
           onCancel={edit ? () => E(null) : undefined}
+          onApproximate={async (city) =>
+            api<{ city: string; latitude: number; longitude: number }>(
+              "addresses/approximate-location?city=" + encodeURIComponent(city),
+            )
+          }
           onSave={async (address) => {
             try {
               await api(

@@ -26,7 +26,7 @@ async function handle(
 ) {
   const path = (await params).path.join("/");
   if (
-    !/^(auth\/(login|signup|logout)|groups(?:\/join|\/[\da-f-]+(?:\/(?:invite|transfer|items\/[\da-f-]+))?)?|profile|addresses(?:\/[\da-f-]+)?|cart(?:\/items(?:\/[\da-f-]+)?)?|chat(?:\/stream)?|conversations(?:\/[\da-f-]+(?:\/messages)?)?|restaurants(?:\/[\da-f-]+\/menu)?|orders(?:\/[\da-f-]+(?:\/(?:events|cancel))?)?)$/.test(
+    !/^(auth\/(login|signup|logout)|groups(?:\/join|\/[\da-f-]+(?:\/(?:invite|transfer|items\/[\da-f-]+))?)?|profile|addresses(?:\/approximate-location|\/[\da-f-]+)?|cart(?:\/items(?:\/[\da-f-]+)?)?|chat(?:\/stream)?|conversations(?:\/[\da-f-]+(?:\/messages)?)?|restaurants(?:\/[\da-f-]+\/menu)?|orders(?:\/[\da-f-]+(?:\/(?:events|cancel))?)?)$/.test(
       path,
     ) ||
     (path === "orders" && req.method !== "GET")

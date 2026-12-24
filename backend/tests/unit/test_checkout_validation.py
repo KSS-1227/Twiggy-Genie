@@ -11,6 +11,7 @@ from app.agent.workflow import Turn
 from app.schemas.identity import NewAddress, Principal
 from app.services import checkout
 from app.services.checkout import destination
+from app.services.delivery import locate
 from app.services.orders import OrderError
 
 
@@ -102,4 +103,16 @@ def test_address_coordinates_are_validated_by_api_schema():
             latitude=90.1,
             longitude=72.8777,
         )
+
+
+def test_city_reference_address_remains_marked_as_estimated():
+    address = SimpleNamespace(city="Mumbai", latitude=19.076, longitude=72.8777)
+    location = locate(
+        SimpleNamespace(latitude=None, longitude=None),
+        "mumbai",
+        address,
+        {"Mumbai": (19.076, 72.8777)},
+        [],
+    )
+    assert location.source == "city_reference" and location.estimated
 

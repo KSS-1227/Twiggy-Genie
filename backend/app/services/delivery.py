@@ -59,7 +59,14 @@ def locate(query, city, address, references, restaurants) -> Location:
     if not city:
         return Location(None, "unknown")
     if address and key(address.city) == city:
-        return Location((float(address.latitude), float(address.longitude)), "address")
+        point = (float(address.latitude), float(address.longitude))
+        for reference_city, reference_point in references.items():
+            if key(reference_city) == city and all(
+                math.isclose(actual, reference, rel_tol=0, abs_tol=1e-7)
+                for actual, reference in zip(point, reference_point, strict=True)
+            ):
+                return Location(point, "city_reference")
+        return Location(point, "address")
     for name, point in references.items():
         if key(name) == city:
             return Location(point, "city_reference")

@@ -134,8 +134,28 @@ async def test_profile_isolation(api):
 
 
 async def test_addresses(api):
-    client, _ = api
+    client, settings = api
     h = auth(await issue(client))
+    settings.city_references = {"Mumbai": (19.076, 72.8777)}
+    approximate = await client.get(
+        "/api/addresses/approximate-location",
+        headers=h,
+        params={"city": "mumbai"},
+    )
+    assert approximate.status_code == 200
+    assert approximate.json() == {
+        "city": "Mumbai",
+        "latitude": 19.076,
+        "longitude": 72.8777,
+        "approximate": True,
+    }
+    assert (
+        await client.get(
+            "/api/addresses/approximate-location",
+            headers=h,
+            params={"city": "Unknown City"},
+        )
+    ).status_code == 404
     other = auth(await issue(client))
     path = "/api/addresses"
     for bad in ({"latitude": 100}, {"user_id": str(uuid4())}, {"is_default": "yes"}):

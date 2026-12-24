@@ -17,13 +17,17 @@ export function AddressForm({
   initial,
   city,
   onSave,
+  onApproximate,
   onCancel,
 }: {
   initial?: AddressInput | null;
   city?: string | null;
   onSave: (value: Omit<AddressInput, "id">) => Promise<void>;
+  onApproximate: (city: string) => Promise<{ city: string; latitude: number; longitude: number }>;
   onCancel?: () => void;
 }) {
+  const [cityValue, setCityValue] = useState(initial?.city || city || "");
+  const [details, setDetails] = useState(initial?.details || "");
   const [latitude, setLatitude] = useState(
     initial ? String(initial.latitude) : "",
   );
@@ -31,10 +35,11 @@ export function AddressForm({
     initial ? String(initial.longitude) : "",
   );
   const [locationState, setLocationState] = useState<
-    "idle" | "loading" | "success" | "denied" | "unavailable"
+    "idle" | "loading" | "success" | "denied" | "unavailable" | "approximate-loading" | "approximate"
   >("idle");
   const [confirmed, setConfirmed] = useState(Boolean(initial));
   const [saving, setSaving] = useState(false);
+  const [fallbackError, setFallbackError] = useState("");
 
   function locate() {
     if (!navigator.geolocation) {
@@ -46,12 +51,30 @@ export function AddressForm({
       ({ coords }) => {
         setLatitude(coords.latitude.toFixed(6));
         setLongitude(coords.longitude.toFixed(6));
+        setFallbackError("");
         setConfirmed(false);
         setLocationState("success");
       },
       (error) => setLocationState(error.code === 1 ? "denied" : "unavailable"),
       { enableHighAccuracy: true, timeout: 12000, maximumAge: 0 },
     );
+  }
+
+  async function fetchApproximateCity() {
+    setLocationState("approximate-loading");
+    setFallbackError("");
+    try {
+      const result = await onApproximate(cityValue.trim());
+      setLatitude(String(result.latitude));
+      setLongitude(String(result.longitude));
+      setConfirmed(false);
+      setLocationState("approximate");
+    } catch {
+      setLocationState("unavailable");
+      setFallbackError(
+        `An approximate city location is not configured for ${cityValue.trim() || "this city"}.`,
+      );
+    }
   }
 
   return (
@@ -86,11 +109,30 @@ export function AddressForm({
         </label>
         <label>
           Address & landmark
-          <input name="details" required defaultValue={initial?.details || ""} />
+          <input
+            name="details"
+            required
+            value={details}
+            onChange={(event) => {
+              setDetails(event.target.value);
+              setConfirmed(false);
+            }}
+          />
         </label>
         <label>
           City
-          <input name="city" required defaultValue={initial?.city || city || ""} />
+          <input
+            name="city"
+            required
+            value={cityValue}
+            onChange={(event) => {
+              setCityValue(event.target.value);
+              setLatitude("");
+              setLongitude("");
+              setLocationState("idle");
+              setConfirmed(false);
+            }}
+          />
         </label>
       </div>
 
@@ -107,75 +149,18 @@ export function AddressForm({
         </button>
         <p className="mt-2 text-xs leading-5 text-[#6c625b]" role="status" aria-live="polite">
           {locationState === "success"
-            ? "Location detected. These coordinates are your device’s current position and may differ from the delivery address above. Confirm they are suitable before saving."
+            ? "Your device’s current position was detected. It may differ from the delivery address above. Confirm that it matches the delivery address before saving."
+            : locationState === "approximate-loading"
+              ? "Finding an approximate city location…"
+              : locationState === "approximate"
+                ? `Using an approximate city location for ${cityValue}. Delivery ETA will be estimated.`
             : locationState === "denied"
-              ? "Location permission was denied. You can still enter coordinates in Advanced location details, or try again after changing browser permissions."
+              ? `Location permission was denied. ${fallbackError || "You can use an approximate city location if one is configured."}`
               : locationState === "unavailable"
-                ? "Your location is unavailable. Enter coordinates in Advanced location details to continue."
+                ? `Your location is unavailable. ${fallbackError || "You can use an approximate city location if one is configured."}`
                 : "Your browser asks for location permission only after you click this button."}
         </p>
         {locationState === "success" && (
-          <>
-            <p className="mt-2 text-xs font-semibold text-[#3f3732]">
-              Current device coordinates: {latitude}, {longitude}
-            </p>
-            <label className="mt-3 flex items-start gap-2 text-xs font-medium text-[#3f3732]">
-              <input
-                type="checkbox"
-                checked={confirmed}
-                onChange={(event) => setConfirmed(event.target.checked)}
-                className="mt-0.5"
-              />
-              I confirm these are the coordinates to use for delivery estimates.
-            </label>
-          </>
-        )}
-      </div>
-
-      <details className="rounded-xl border border-[#e7ddd0] px-3 py-2.5">
-        <summary className="cursor-pointer text-sm font-semibold text-[#3f3732]">
-          Advanced location details
-        </summary>
-        <p className="mt-2 text-xs leading-5 text-[#6c625b]">
-          Enter a map pin if browser location is unavailable. City-center coordinates are approximate, so delivery ETAs based on them are estimates; they are not treated as your typed street address.
-        </p>
-        <div className="mt-3 grid gap-3 sm:grid-cols-2">
-          <label>
-            Latitude
-            <input
-              inputMode="decimal"
-              name="latitude"
-              type="number"
-              min="-90"
-              max="90"
-              step="any"
-              required
-              value={latitude}
-              onChange={(event) => {
-                setLatitude(event.target.value);
-                setConfirmed(false);
-              }}
-            />
-          </label>
-          <label>
-            Longitude
-            <input
-              inputMode="decimal"
-              name="longitude"
-              type="number"
-              min="-180"
-              max="180"
-              step="any"
-              required
-              value={longitude}
-              onChange={(event) => {
-                setLongitude(event.target.value);
-                setConfirmed(false);
-              }}
-            />
-          </label>
-        </div>
-        {locationState !== "success" && (
           <label className="mt-3 flex items-start gap-2 text-xs font-medium text-[#3f3732]">
             <input
               type="checkbox"
@@ -183,11 +168,43 @@ export function AddressForm({
               onChange={(event) => setConfirmed(event.target.checked)}
               className="mt-0.5"
             />
-            I checked these coordinates and confirm they are suitable for this delivery address.
+            I confirm this device location matches the delivery address above.
           </label>
         )}
-      </details>
+      </div>
 
+      {(locationState === "denied" || locationState === "unavailable") && (
+        <button
+          type="button"
+          disabled={!cityValue.trim()}
+          onClick={() => void fetchApproximateCity()}
+          className="min-h-11 w-full rounded-lg border border-[#e7ddd0] bg-white px-3.5 text-left text-sm font-semibold text-[#3f3732] disabled:opacity-60"
+        >
+          Use approximate city location
+        </button>
+      )}
+      {locationState === "approximate" && (
+        <label className="flex items-start gap-2 rounded-xl border border-[#e7ddd0] bg-[#fcf9f4] p-3 text-xs font-medium text-[#3f3732]">
+          <input
+            type="checkbox"
+            checked={confirmed}
+            onChange={(event) => setConfirmed(event.target.checked)}
+            className="mt-0.5"
+          />
+          I understand this is approximate and confirm it represents the delivery city. The ETA will be estimated.
+        </label>
+      )}
+      {initial && locationState === "idle" && latitude && longitude && !confirmed && (
+        <label className="flex items-start gap-2 rounded-xl border border-[#e7ddd0] bg-[#fcf9f4] p-3 text-xs font-medium text-[#3f3732]">
+          <input
+            type="checkbox"
+            checked={confirmed}
+            onChange={(event) => setConfirmed(event.target.checked)}
+            className="mt-0.5"
+          />
+          I confirm the saved location still matches this delivery address.
+        </label>
+      )}
       <div className="flex flex-wrap items-center justify-between gap-3 pt-1">
         <label className="!flex items-center gap-2 font-medium">
           <input type="checkbox" name="is_default" defaultChecked={initial?.is_default} />

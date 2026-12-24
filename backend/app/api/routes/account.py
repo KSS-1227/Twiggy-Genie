@@ -1,9 +1,10 @@
 from uuid import UUID
 
-from fastapi import APIRouter, HTTPException, Response
+from fastapi import APIRouter, HTTPException, Query, Request, Response
 from sqlalchemy import select, update
 
 from app.core.money import to_paise, to_rupees
+from app.core.normalization import key
 from app.models import Address, Profile, User
 from app.schemas.identity import AddressPatch, AddressResult, NewAddress, ProfileFields
 from app.services.identity import DB, Current
@@ -86,6 +87,24 @@ async def addresses(user: Current, db: DB) -> list[AddressResult]:
         AddressResult.model_validate(row)
         for row in await db.scalars(owned(user.user_id))
     ]
+
+
+@router.get("/addresses/approximate-location")
+async def approximate_location(
+    request: Request,
+    user: Current,
+    city: str = Query(min_length=1, max_length=120),
+):
+    references = request.app.state.settings.city_references
+    for reference_city, point in references.items():
+        if key(reference_city) == key(city):
+            return {
+                "city": reference_city,
+                "latitude": point[0],
+                "longitude": point[1],
+                "approximate": True,
+            }
+    raise HTTPException(404, detail="Approximate city location is unavailable.")
 
 
 @router.post("/addresses", status_code=201)
