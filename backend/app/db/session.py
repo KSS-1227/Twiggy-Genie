@@ -40,7 +40,12 @@ def postgres_url(secret: SecretStr) -> URL:
 
 def create_engine(secret: SecretStr) -> AsyncEngine:
     return create_async_engine(
-        postgres_url(secret), pool_size=3, max_overflow=5, pool_pre_ping=True, hide_parameters=True
+        postgres_url(secret),
+        pool_size=3,
+        max_overflow=5,
+        pool_pre_ping=True,
+        hide_parameters=True,
+        connect_args={"statement_cache_size": 0},  # Required for pgbouncer transaction pooler
     )
 
 

@@ -1,12 +1,13 @@
 from datetime import UTC, datetime
+from decimal import Decimal
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
 import pytest
 
 from app.agent.memory import meal_queries, recall
-from app.agent.policy import APPROVE, DENY, merge, normalized, permitted
-from app.agent.types import Memory, Preferences
+from app.agent.policy import APPROVE, DENY, merge, normalized, parse_literals, permitted
+from app.agent.types import Intent, Memory, Preferences
 from app.agent.workflow import literal
 
 
@@ -26,6 +27,27 @@ def test_hinglish_constraints_and_approval():
     ]:
         assert normalized(phrase) not in APPROVE
     assert normalized("Nahi ruk ja, quantity change karni hai.") in DENY
+
+
+def test_delivery_wording_does_not_select_a_restaurant():
+    text = "I want vegetarian meal under 300 that arrived 30 minutes I have allergy in peanuts"
+    parsed = parse_literals(
+        text,
+        Intent(
+            action="search",
+            restaurant="arrived 30 minutes",
+            diet="veg",
+            budget=300,
+            eta=30,
+            allergens=["peanuts"],
+        ),
+    )
+    assert parsed.restaurant is None
+    preferences = merge(Preferences(), parsed, text)
+    assert preferences.diet == "veg"
+    assert preferences.budget == Decimal("299.99")
+    assert preferences.eta == 30
+    assert preferences.allergens == ["peanuts"]
 
 
 @pytest.mark.parametrize("mode", ["usual", "recommend"])

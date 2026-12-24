@@ -61,6 +61,15 @@ def permitted(action, text):
 def parse_literals(text, i):
     edits = {}
 
+    # A restaurant extracted from food or delivery wording is not a venue
+    # selection. Keep it only when the user names a place in the request.
+    if i.restaurant and not re.search(
+        r"\b(?:at|from)\s+(?:the\s+)?[\w&'-]+|\brestaurant\s+(?:named\s+)?[\w&'-]+",
+        text,
+        re.IGNORECASE,
+    ):
+        edits["restaurant"] = None
+
     def term(value):
         return (
             re.sub(
