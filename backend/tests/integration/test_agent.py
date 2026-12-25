@@ -331,3 +331,38 @@ async def test_delivery_limit_across_conversations_and_card(agent_backend):
     assert (await http.get("/api/orders", headers=headers)).json()["items"] == []
     await first("confirm order", "ORDER_PLACED")
     await first("track my order", "ORDER_TRACKING")
+
+
+@pytest.mark.usefixtures("agent_setup")
+async def test_budget_recovery_and_explicit_eta_followups(agent_backend):
+    http, engine, _ = agent_backend
+    await seed(engine)
+    async with engine.begin() as db:
+        await db.execute(sa.update(Dish).values(prep_minutes=45, price_paise=18400))
+    c = Chat(http, await token(http, budget=299.99))
+    await c("add rice", "CART_UPDATED")
+    for reply in ("Continue with 1 only", "Keep it one"):
+        refused = await c("Make it two", "CLARIFICATION")
+        assert "₹68.01" in refused["message"] and "one portion" in refused["message"]
+        kept = await c(reply, "CLARIFICATION")
+        assert [t["tool"] for t in kept["tool_trace"]] == ["view_cart"]
+        assert (
+            kept["cart"]["items"][0]["quantity"] == 1
+            and kept["cart"]["total"] == "184.00"
+        )
+        assert "₹184.00" in kept["message"] and "checkout" in kept["message"]
+    await c("yeah", "ORDER_PREVIEW")
+    for reply in ("No", "Yeah", "Search with 60 minutes instead"):
+        offered = await c("within 30 min", "CLARIFICATION")
+        assert (
+            "Reply 'Yeah'" in offered["message"] and "60-minute" in offered["message"]
+        )
+        result = await c(reply)
+        limit = (await http.get("/api/cart", headers=c.headers)).json()[
+            "max_eta_minutes"
+        ]
+        if reply == "No":
+            assert limit == 30 and not result["tool_trace"]
+        else:
+            assert result["recommendations"] and limit == 60
+        assert not (await http.get("/api/orders", headers=c.headers)).json()["items"]

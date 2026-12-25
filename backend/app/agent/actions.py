@@ -106,6 +106,7 @@ async def discover(turn, m, i, rid=None):
             )
         elif p.eta and p.eta < 1440 and "increase_eta" in found["suggestions"]:
             proposed_limit = min(1440, p.eta + 30)
+
             async def search_at(limit, sort_by=None):
                 proposed_args = {**args, "max_eta_minutes": limit}
                 if sort_by:
@@ -128,7 +129,6 @@ async def discover(turn, m, i, rid=None):
                 )
 
             proposed = await search_at(proposed_limit)
-            has_matches_at_step = bool(proposed["total"])
             if not proposed["total"]:
                 broad = await search_at(1440, "fastest")
                 fastest = [
@@ -142,20 +142,12 @@ async def discover(turn, m, i, rid=None):
             if proposed["total"]:
                 m.resume = Intent(action="search", eta=proposed_limit)
                 m.search_offer = True
-                if has_matches_at_step:
-                    turn.ask(
-                        f"I found no eligible dishes within your {p.eta}-minute limit "
-                        f"at your saved location. There are eligible options within "
-                        f"{proposed_limit} minutes. Would you like me to raise your "
-                        f"limit to {proposed_limit} minutes and show them?"
-                    )
-                else:
-                    turn.ask(
-                        f"I found no eligible dishes within your {p.eta}-minute limit "
-                        f"at your saved location. The fastest eligible option is "
-                        f"estimated at {proposed_limit} minutes. Would you like me "
-                        f"to raise your limit to {proposed_limit} minutes and show it?"
-                    )
+                turn.ask(
+                    f"No eligible dishes were found within {p.eta} minutes. "
+                    f"I found eligible options within {proposed_limit} minutes. "
+                    f"Reply 'Yeah' to continue with a {proposed_limit}-minute delivery limit, "
+                    "or 'No' to keep your current limit."
+                )
         if not m.resume and not i.cheaper:
             turn.say(
                 "RECOMMENDATIONS",
@@ -195,6 +187,28 @@ def recommend(turn, m):
 async def cart_view(turn, m):
     m.cart = public(await turn.tools.call("view_cart"))
     return m.cart
+
+
+async def keep_cart_portion(turn, m, item_id):
+    cart = await cart_view(turn, m)
+    if item_id is None and len(cart["items"]) == 1:
+        item_id = cart["items"][0]["item_id"]
+    line = next((row for row in cart["items"] if row["item_id"] == item_id), None)
+    if not line:
+        turn.answer.cart = cart
+        return turn.ask("Which current cart item should I keep at one portion?")
+    if line["quantity"] != 1:
+        cart = public(
+            await turn.tools.call(
+                "update_cart_item",
+                item_id=item_id,
+                quantity=1,
+                expected_version=cart["version"],
+            )
+        )
+    m.cart = turn.answer.cart = cart
+    m.resume = Intent(action="checkout")
+    turn.ask(f"{summary(cart)}. Would you like to proceed to checkout?")
 
 
 def request_choice(turn, m, i, question):
@@ -293,7 +307,27 @@ async def change(turn, m, i):
         "clear": "clear_cart",
         "remove": "remove_from_cart",
     }.get(action, "update_cart_item")
-    updated = public(await turn.tools.call(name, **args))
+    try:
+        updated = public(await turn.tools.call(name, **args))
+    except ToolFailure as err:
+        if err.code != "BUDGET_EXCEEDED" or name != "update_cart_item":
+            raise
+        m.resume = Intent(
+            action="search", cheaper=bool(m.results), target=line["item_id"]
+        )
+        m.search_offer = True
+        amount = err.details["amount_exceeded"]
+        count = args["quantity"]
+        requested = "Two portions" if count == 2 else f"{count} portions"
+        remaining = (
+            "one portion" if line["quantity"] == 1 else f"{line['quantity']} portions"
+        )
+        turn.ask(
+            f"{requested} would exceed your budget by ₹{amount}. "
+            f"Your cart still contains {remaining} of {line['dish_name']}. "
+            "Reply 'Keep one' to continue or 'Find cheaper' for alternative options."
+        )
+        return
     if dish:
         m.selected = dish
     did = dish["dish_id"] if dish else line["dish_id"] if line else None

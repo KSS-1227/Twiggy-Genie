@@ -74,6 +74,23 @@ def permitted(action, text):
     )
 
 
+def keep_one(text):
+    return bool(
+        re.fullmatch(
+            r"(?:(?:continue with|keep(?: it| just)?|just) (?:one|1)(?: only)?|(?:one|1) is fine|ek hi rakho)",
+            text,
+        )
+    )
+
+
+def delivery_followup(text):
+    return re.fullmatch(
+        r"(?:(?:yeah|yes|okay) )?(?:continue with|search with|increase it to) "
+        r"(\d{1,4})\s*(?:minutes?|mins?)(?: instead)?",
+        text,
+    )
+
+
 def delivery_change(text):
     """Only a literal request or a separately accepted proposal may relax an ETA."""
     if re.fullmatch(
@@ -85,6 +102,9 @@ def delivery_change(text):
         r"(?:can you |could you |please )?(?:find|show|recommend)\b", text
     ):
         return None
+    followup = delivery_followup(text)
+    if followup and 1 <= int(followup[1]) <= 1440:
+        return int(followup[1])
     duration = r"(one|an?|\d{1,4})\s*(minutes?|mins?|hours?|hrs?|ghante?|ghanta)\b"
     if re.search(r"\b(?:not|never|don't|dont|if|maybe|instead of|nahi)\b", text):
         return None
@@ -166,8 +186,11 @@ def parse_literals(text, i):
         text,
     )
     duration = delivery_change(text)
-    if duration and not amount and i.budget == duration and not re.search(
-        r"₹|\b(?:rs|inr|budget|rupees?|rupaye|paise)\b", text
+    if (
+        duration
+        and not amount
+        and i.budget == duration
+        and not re.search(r"₹|\b(?:rs|inr|budget|rupees?|rupaye|paise)\b", text)
     ):
         edits["budget"] = None
     if amount:

@@ -29,6 +29,8 @@ class State(TypedDict, total=False):
 
 
 def literal(text):
+    if policy.delivery_followup(text) and policy.delivery_change(text) is not None:
+        return Intent(action="search")
     if text == "show me faster options":
         return Intent(action="search", faster=True)
     if (
@@ -117,6 +119,7 @@ class Turn:
         self.resuming = False
         self.accepting_resume = False
         self.edit = False
+        self.recovery_offer = None
 
     def say(self, kind, message):
         self.answer.response_type = kind
@@ -184,6 +187,25 @@ class Turn:
         if m.resume and m.offer_expires and self.arrived >= m.offer_expires:
             m.resume = None
         assent = self.text in policy.SEARCH_ASSENT
+        if not m.pending and m.resume:
+            if (
+                m.search_offer
+                and m.resume.action == "search"
+                and (m.resume.target or m.intent in {"set", "increase"})
+                and policy.keep_one(self.text)
+            ):
+                self.recovery_offer = m.resume
+                return {"route": "merge", "intent": Intent(action="cart", quantity=1)}
+            if (
+                m.search_offer
+                and m.resume.action == "search"
+                and m.resume.eta is None
+                and self.text == "find cheaper"
+            ):
+                return {"route": "merge", "intent": m.resume}
+            if assent and m.resume.action == "checkout":
+                self.resuming = True
+                return {"route": "merge", "intent": m.resume}
         if assent or self.text in policy.APPROVE:
             if (
                 assent
@@ -349,14 +371,18 @@ class Turn:
             async with self.tools.stack:
                 try:
                     if approval:
-                        if self.text in policy.APPROVE:
+                        if self.text in policy.APPROVE and not self.resuming:
                             await checkout.approve(self, m)
                         else:
                             await checkout.preview(self, m)
                     else:
                         i = state["intent"]
                         mode = REQUESTS.get(self.text.rstrip("?"))
-                        if mode:
+                        if self.recovery_offer:
+                            await actions.keep_cart_portion(
+                                self, m, self.recovery_offer.target
+                            )
+                        elif mode:
                             await recall(self, m, mode)
                         else:
                             await actions.execute(self, m, i)
