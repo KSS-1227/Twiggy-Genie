@@ -297,7 +297,36 @@ export function GroupOrdering({ transferred }: { transferred: () => void }) {
                       {person.own ? "Your items" : person.host ? "Host" : "Guest"}
                     </h2>
                   </div>
-                  <span className="tabular text-sm font-bold text-[#1e1916]">
+                  <div className="flex items-center gap-2">
+                    <span className="tabular text-sm font-bold text-[#1e1916]">
+                      Subtotal {money(person.subtotal_paise / 100)}
+                    </span>
+                    {person.own && !person.host && !group.closed && (
+                      <button
+                        type="button"
+                        disabled={busy}
+                        onClick={() => {
+                          const hasItems = person.items.length > 0;
+                          if (
+                            confirm(
+                              hasItems
+                                ? `Leave this group? Your ${person.items.length} item(s) will be removed and other members will see the updated total.`
+                                : "Leave this group?",
+                            )
+                          ) {
+                            action(async () => {
+                              await api(path + "/leave", "DELETE");
+                              open("");
+                            });
+                          }
+                        }}
+                        className="border border-[#f5c2c7] bg-[#fef2f2] px-2.5 py-1 text-xs font-semibold text-[#b91c1c] hover:bg-[#fee2e2]"
+                      >
+                        Leave group
+                      </button>
+                    )}
+                  </div>
+                </div>
                     Subtotal {money(person.subtotal_paise / 100)}
                   </span>
                 </div>
@@ -391,6 +420,27 @@ export function GroupOrdering({ transferred }: { transferred: () => void }) {
                       Review transfer <ArrowRight size={15} />
                     </button>
                   )}
+                {group.host && (
+                  <button
+                    type="button"
+                    disabled={busy}
+                    onClick={() => {
+                      if (
+                        confirm(
+                          "End this group session? All items will be cleared and no one can add more dishes.",
+                        )
+                      ) {
+                        action(async () => {
+                          await api(path, "DELETE");
+                          open("");
+                        });
+                      }
+                    }}
+                    className="border border-[#f5c2c7] bg-[#fef2f2] px-4 text-xs font-semibold text-[#b91c1c] hover:bg-[#fee2e2]"
+                  >
+                    End group
+                  </button>
+                )}
               </div>
             )}
           </div>

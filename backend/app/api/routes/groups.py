@@ -200,6 +200,32 @@ async def quantity(
     return result
 
 
+@router.delete("/{group_id}/leave")
+async def leave(group_id: UUID, user: Current, db: DB):
+    group = await group_for(db, group_id, user.user_id, write=True)
+    active(group)
+    if group.host_id == user.user_id:
+        raise GroupError(403, "Host cannot leave. End the group instead.")
+    uid = str(user.user_id)
+    members = deepcopy(group.members)
+    del members[uid]
+    group.members = members
+    group.version += 1
+    await db.commit()
+    return {"left": True}
+
+
+@router.delete("/{group_id}")
+async def end_group(group_id: UUID, user: Current, db: DB):
+    group = await group_for(db, group_id, user.user_id, write=True, host=True)
+    active(group)
+    group.closed = True
+    group.invite_digest = None
+    group.version += 1
+    await db.commit()
+    return {"ended": True}
+
+
 @router.post("/{group_id}/transfer")
 async def transfer(
     group_id: UUID, payload: Transfer, request: Request, user: Current, db: DB
