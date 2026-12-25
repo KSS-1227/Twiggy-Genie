@@ -57,6 +57,7 @@ export type Cart = {
   subtotal: string;
   delivery_fee: string;
   estimated_delivery_minutes?: number;
+  max_eta_minutes?: number;
   active_budget?: string;
   remaining_budget?: string;
   eligible_for_checkout: boolean;
