@@ -1,3 +1,4 @@
+from datetime import datetime
 from decimal import Decimal
 from typing import Annotated, Literal
 from uuid import UUID
@@ -85,6 +86,8 @@ class Memory(BaseModel):
     orders: list[dict] = []
     clarification: str | None = None
     resume: Intent | None = None
+    search_offer: bool = False
+    offer_expires: datetime | None = None
     proposal_cart: str | None = None
     proposal_version: int | None = None
     language: str = "en"

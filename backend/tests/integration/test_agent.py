@@ -22,7 +22,21 @@ app.state.settings.groq_api_key=s.groq_api_key
 app.state.settings.llm_provider="groq"
 app.state.settings.llm_model=s.llm_model
 """
-    return """
+    capture = (
+        """
+from app.mcp_server import tools as mcp_tools
+original_browse=mcp_tools.browse
+async def traced_browse(db,user,settings,args):
+    print("MCP_SEARCH_ETA",args.max_eta_minutes,flush=True)
+    return await original_browse(db,user,settings,args)
+mcp_tools.browse=traced_browse
+"""
+        if request.node.name == "test_delivery_limit_across_conversations_and_card"
+        else ""
+    )
+    return (
+        capture
+        + """
 from app.agent.types import Intent
 async def model(settings,text,memory,usage):
     usage.llm_calls+=1
@@ -48,6 +62,7 @@ async def model(settings,text,memory,usage):
     }.get(text,{"action":"chat"}))
 app.state.intent_provider=model
 """
+    )
 
 
 class Chat:
@@ -264,7 +279,7 @@ async def test_stream_recovery(agent_backend):
 
 @pytest.mark.usefixtures("agent_setup")
 async def test_delivery_limit_across_conversations_and_card(agent_backend):
-    http, engine, _ = agent_backend
+    http, engine, log = agent_backend
     ids = await seed(engine)
     async with engine.begin() as db:
         await db.execute(sa.update(Dish).values(prep_minutes=45))
@@ -287,7 +302,20 @@ async def test_delivery_limit_across_conversations_and_card(agent_backend):
     await first("yes", "CLARIFICATION")
     cart = (await http.get("/api/cart", headers=headers)).json()
     assert cart["max_eta_minutes"] == 35 and not cart["items"]
-    eligible = await first("I can wait one hour", "RECOMMENDATIONS")
+    for acceptance in ("yeah continue", "haan dikhao"):
+        await first("find vegetarian food under 300 within 30 min", "CLARIFICATION")
+        eligible = await first(acceptance, "RECOMMENDATIONS")
+        assert eligible["recommendations"][0]["eta_minutes"] == 45
+        assert "MCP_SEARCH_ETA 60" in log.read_text().split("MCP_SEARCH_ETA 30")[-1]
+        assert (await http.get("/api/cart", headers=headers)).json()[
+            "max_eta_minutes"
+        ] == 60
+        assert not (await http.get("/api/orders", headers=headers)).json()["items"]
+    await first("within 30 min", "CLARIFICATION")
+    eligible = await first(
+        "find me a vegetarian meal under 300 which arrives within 60 min",
+        "RECOMMENDATIONS",
+    )
     assert eligible["recommendations"][0]["eta_minutes"] == 45
     card = await http.post(
         "/api/cart/items", headers=headers, json={"dish_id": ids["Rice"]}

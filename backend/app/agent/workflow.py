@@ -1,5 +1,5 @@
 import re
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from time import perf_counter
 from typing import TypedDict
 
@@ -29,10 +29,18 @@ class State(TypedDict, total=False):
 
 
 def literal(text):
-    if " and " not in text and (
-        policy.delivery_change(text) is not None or text == "show me faster options"
+    if text == "show me faster options":
+        return Intent(action="search", faster=True)
+    if (
+        policy.delivery_change(text) is not None
+        and re.fullmatch(
+            r"(?:(?:please )?(?:change|increase|set|remove|raise|extend) (?:my |the )?delivery [\w ]+|"
+            r"i can wait [\w ]+|(?:within |under )?(?:\d+|an?|one) (?:min|hour|hr|ghant)[\w ]*)",
+            text,
+        )
+        and " and " not in text
     ):
-        return Intent(action="search", faster=text == "show me faster options")
+        return Intent(action="search")
     selection = re.fullmatch(r"add (?:the )?(first|second|third)(?: one)?", text)
     if selection:
         return Intent(
@@ -159,6 +167,12 @@ class Turn:
             )
         ):
             memory.resume = None
+        # Earlier checkpoints stored accepted search proposals without a discriminator.
+        if memory.resume and "search_offer" not in (self.row.state or {}):
+            memory.search_offer = memory.resume.action == "search" and bool(
+                memory.resume.eta or memory.resume.cheaper
+            )
+            memory.offer_expires = self.row.updated_at + timedelta(minutes=10)
         memory.preferences.eta = self.active_eta
         return {"memory": memory}
 
@@ -167,16 +181,41 @@ class Turn:
 
         emit("thinking_started", {})
         m = state["memory"]
-        if self.text in policy.APPROVE:
-            if not m.pending and m.resume and m.resume.action == "search":
+        if m.resume and m.offer_expires and self.arrived >= m.offer_expires:
+            m.resume = None
+        assent = self.text in policy.SEARCH_ASSENT
+        if assent or self.text in policy.APPROVE:
+            if (
+                assent
+                and not m.pending
+                and m.resume
+                and m.resume.action == "search"
+                and m.search_offer
+            ):
                 self.accepting_resume = True
                 return {"route": "merge", "intent": m.resume}
-            return {"route": "approval"}
+            if self.text in policy.APPROVE and not m.resume:
+                return {"route": "approval"}
+            if m.resume:
+                self.ask(m.clarification or "Which item do you mean?")
+            elif m.pending:
+                self.ask(
+                    "Please review the order preview and explicitly confirm the order to proceed."
+                )
+            else:
+                self.ask("What would you like me to find?")
+            return {"route": "render", "memory": m}
         if self.text in policy.DENY:
             checkout.invalidate(m, "CANCELLED")
             m.resume = None
             self.say("TEXT", "Okay, I won’t proceed.")
             return {"route": "render", "memory": m}
+        if m.search_offer:
+            # A new request supersedes the preceding yes/no question, including
+            # when this turn needs clarification or the provider is unavailable.
+            m.resume = None
+            m.search_offer = False
+            m.offer_expires = None
         self.edit = bool(m.pending)
         checkout.invalidate(m)
         try:
@@ -196,9 +235,11 @@ class Turn:
                 return {"route": "render", "memory": m}
             return {"route": "merge", "intent": i, "memory": m}
         except ModelFailure as exc:
+            m.resume = None
             self.say("ERROR", str(exc))
             return {"route": "render", "memory": m}
         except (ValidationError, ValueError):
+            m.resume = None
             self.say("ERROR", "I couldn’t interpret that safely. Please try again.")
             return {"route": "render", "memory": m}
 
@@ -219,6 +260,8 @@ class Turn:
             )
             self.resuming = True
         m.resume = None
+        m.search_offer = False
+        m.offer_expires = None
         m.intent, m.language = i.action, i.language
         try:
             prior_eta = m.preferences.eta
@@ -331,6 +374,8 @@ class Turn:
                 except ToolFailure as err:
                     if err.code == "CART_VERSION_CONFLICT":
                         self.answer.cart = await actions.cart_view(self, m)
+                    if err.code in {"ETA_EXCEEDED", "BUDGET_EXCEEDED"}:
+                        m.search_offer = True
                     if err.code == "BUDGET_EXCEEDED":
                         m.resume = Intent(action="search", cheaper=bool(m.results))
                     if err.code == "ETA_EXCEEDED":
@@ -409,6 +454,8 @@ class Turn:
 
     def render(self, state):
         m = state["memory"]
+        if m.resume and m.offer_expires is None:
+            m.offer_expires = datetime.now(UTC) + timedelta(minutes=10)
         if m.resume and m.resume.eta:
             m.proposal_cart, m.proposal_version = self.cart_id, self.version
         m.clarification = self.answer.clarification

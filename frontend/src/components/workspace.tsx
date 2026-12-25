@@ -86,6 +86,12 @@ export default function Workspace() {
     if (seq === cartRev.current) C(data);
   }, []);
 
+  function selectConversation(id: string | null) {
+    Id(id);
+    if (id) sessionStorage.setItem("twiggy-active-conversation", id);
+    else sessionStorage.removeItem("twiggy-active-conversation");
+  }
+
   const init = useCallback(async () => {
     try {
       const p = await api<Profile>("profile");
@@ -94,7 +100,14 @@ export default function Workspace() {
         .then((history) => setRecentOrders(history.items))
         .catch(() => setRecentOrders([]));
       if (!p.city) V("Profile");
-      await Promise.all([sync(), api<Conv[]>("conversations").then(L)]);
+      const [, conversations] = await Promise.all([sync(), api<Conv[]>("conversations")]);
+      L(conversations);
+      const saved = sessionStorage.getItem("twiggy-active-conversation");
+      if (saved && conversations.some(c => c.conversation_id === saved)) {
+        const messages = await api<Message[]>("conversations/" + saved + "/messages");
+        Id(saved);
+        S(messages);
+      }
     } catch (e) {
       if (e instanceof Error && e.message === "Please sign in.")
         ProfileState(null);
@@ -238,7 +251,7 @@ export default function Workspace() {
           "Connection interrupted. Retry this message to recover the result.",
         );
       setRetry(null);
-      Id(r.conversation_id);
+      selectConversation(r.conversation_id);
       S((m) => [...m, { role: "assistant", content: r!.message, reply: r }]);
       await Promise.all([sync(), api<Conv[]>("conversations").then(L)]);
     });
@@ -275,7 +288,7 @@ export default function Workspace() {
   }
 
   function fresh() {
-    Id(null);
+    selectConversation(null);
     S([]);
     I("");
     setRetry(null);
@@ -383,7 +396,7 @@ export default function Workspace() {
                         "conversations/" + c.conversation_id + "/messages",
                       );
                       fresh();
-                      Id(c.conversation_id);
+                      selectConversation(c.conversation_id);
                       S(m);
                     })
                   }

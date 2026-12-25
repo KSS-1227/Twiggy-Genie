@@ -18,7 +18,23 @@ APPROVE = {
     "ha confirm karo",
     "confirm karo",
 }
+SEARCH_ASSENT = {
+    "yes",
+    "yes please",
+    "yeah",
+    "yeah continue",
+    "sure",
+    "go ahead",
+    "okay",
+    "haan",
+    "kar do",
+    "dikhao",
+    "haan dikhao",
+}
 DENY = {
+    "nah",
+    "stop",
+    "cancel that",
     "nahi ruk ja quantity change karni hai",
     "no",
     "no thanks",
@@ -65,15 +81,26 @@ def delivery_change(text):
         text,
     ):
         return 0
-    change = re.fullmatch(
-        r"(?:please )?(?:i can wait(?: up to)?|(?:change|increase|extend|set|raise) "
-        r"(?:my |the )?delivery (?:time(?: limit)?|limit)(?: to)?) "
-        r"(one|an?|\d+) (minutes?|mins?|hours?|hrs?)(?: and (?:find|show|search for) [\w -]+)?",
-        text,
+    if text.endswith("?") and not re.match(
+        r"(?:can you |could you |please )?(?:find|show|recommend)\b", text
+    ):
+        return None
+    duration = r"(one|an?|\d{1,4})\s*(minutes?|mins?|hours?|hrs?|ghante?|ghanta)\b"
+    if re.search(r"\b(?:not|never|don't|dont|if|maybe|instead of|nahi)\b", text):
+        return None
+    patterns = (
+        r"\b(?:within|under|up to|i can wait(?: up to)?|(?:change|increase|extend|set|raise) "
+        r"(?:my |the )?delivery (?:time(?: limit)?|limit)(?: to)?)\s+" + duration,
+        r"\b" + duration + r"\s+(?:is fine|is okay|ke andar|mein chahiye)\b",
     )
-    if change:
-        count = int(change[1]) if change[1].isdigit() else 1
-        minutes = count * (60 if change[2].startswith("h") else 1)
+    values = {
+        (int(match[1]) if match[1].isdigit() else 1)
+        * (1 if match[2].startswith("min") else 60)
+        for pattern in patterns
+        for match in re.finditer(pattern, text)
+    }
+    if len(values) == 1:
+        minutes = values.pop()
         if 1 <= minutes <= 1440:
             return minutes
     return None
@@ -81,6 +108,10 @@ def delivery_change(text):
 
 def parse_literals(text, i):
     edits = {}
+    if delivery_change(text) is not None and re.match(
+        r"^(?:please )?(?:find|show|recommend)\b", text
+    ):
+        edits["action"] = "search"
 
     # A restaurant extracted from food or delivery wording is not a venue
     # selection. Keep it only when the user names a place in the request.
@@ -131,9 +162,14 @@ def parse_literals(text, i):
         elif query.endswith("biryanis"):
             edits["query"] = query[:-1]
     amount = re.search(
-        r"\b(under|below|less than|up to|within|budget(?: of)?|maximum|max)\s*(?:₹|rs\.?|inr)?\s*(\d+(?:\.\d{1,2})?)(?![\d.]|\s*(?:min|minute))",
+        r"\b(under|below|less than|up to|within|budget(?: of)?|maximum|max)\s*(?:₹|rs\.?|inr)?\s*(\d+(?:\.\d{1,2})?)(?![\d.]|\s*(?:min|hour|hr|ghant))",
         text,
     )
+    duration = delivery_change(text)
+    if duration and not amount and i.budget == duration and not re.search(
+        r"₹|\b(?:rs|inr|budget|rupees?|rupaye|paise)\b", text
+    ):
+        edits["budget"] = None
     if amount:
         edits.update(
             budget=float(amount[2]),

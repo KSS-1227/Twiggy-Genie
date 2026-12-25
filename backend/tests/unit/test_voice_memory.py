@@ -167,12 +167,15 @@ async def test_eta_extension_never_suggests_a_limit_without_an_eligible_match():
 @pytest.mark.asyncio
 async def test_accepting_an_eta_proposal_updates_conversation_limit():
     turn = Turn.__new__(Turn)
+    turn.row = SimpleNamespace(updated_at=datetime.now(UTC))
+    turn.arrived = datetime.now(UTC)
     turn.text = "yes"
     turn.accepting_resume = False
     turn.resuming = False
     memory = Memory(
         preferences=Preferences(eta=30), resume=Intent(action="search", eta=60)
     )
+    memory.search_offer = True
     state = await turn.understand({"memory": memory})
     assert state["route"] == "merge" and turn.accepting_resume
     turn.merge({"memory": memory, "intent": state["intent"]})
@@ -277,3 +280,56 @@ def test_explicit_delivery_changes(text, minutes):
     from app.agent.policy import delivery_change
 
     assert delivery_change(text) == minutes
+
+
+@pytest.mark.parametrize(
+    "phrase",
+    [
+        "within 60 min",
+        "under 60 minutes",
+        "within an hour",
+        "60 minutes is fine",
+        "1 ghante ke andar",
+        "60 min mein chahiye",
+    ],
+)
+def test_latest_explicit_duration_overrides_stale_eta(phrase):
+    old = Preferences(eta=30, budget=Decimal(300), diet="veg", allergens=["peanuts"])
+    updated = merge(old, Intent(action="search", eta=30), phrase)
+    assert updated == old.model_copy(update={"eta": 60})
+
+
+@pytest.mark.parametrize(
+    "reply",
+    [
+        "yes",
+        "yeah",
+        "yeah continue",
+        "sure",
+        "go ahead",
+        "okay",
+        "haan",
+        "kar do",
+        "dikhao",
+        "haan dikhao",
+    ],
+)
+async def test_only_active_search_offers_consume_assent(reply):
+    turn = Turn.__new__(Turn)
+    turn.text = reply
+    turn.arrived = datetime.now(UTC)
+    turn.ask = lambda question: None
+    memory = Memory(search_offer=True, resume=Intent(action="search", eta=60))
+    assert (await turn.understand({"memory": memory}))["intent"] == memory.resume
+    memory.offer_expires = turn.arrived
+    assert (await turn.understand({"memory": memory}))["route"] != "merge"
+    memory.pending = {"test": True}
+    if reply not in APPROVE:
+        assert (await turn.understand({"memory": memory}))["route"] == "render"
+
+
+def test_time_unit_does_not_become_a_new_spending_limit():
+    text = "show meals under 60 minutes"
+    parsed = parse_literals(text, Intent(action="search", budget=60))
+    assert parsed.budget is None
+    assert merge(Preferences(eta=30, budget=Decimal(300)), parsed, text).budget == 300

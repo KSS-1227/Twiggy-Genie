@@ -141,6 +141,7 @@ async def discover(turn, m, i, rid=None):
                     proposed = await search_at(proposed_limit, "fastest")
             if proposed["total"]:
                 m.resume = Intent(action="search", eta=proposed_limit)
+                m.search_offer = True
                 if has_matches_at_step:
                     turn.ask(
                         f"I found no eligible dishes within your {p.eta}-minute limit "
