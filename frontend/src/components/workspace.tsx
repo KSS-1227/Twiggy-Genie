@@ -267,7 +267,7 @@ export default function Workspace() {
       dish_id: d.dish_id,
       quantity: 1,
       expected_version: cart?.version,
-      max_eta_minutes: cart?.max_eta_minutes,
+      ...(cart?.max_eta_minutes !== undefined && { max_eta_minutes: cart.max_eta_minutes }),
     });
   }
 
@@ -944,7 +944,7 @@ export default function Workspace() {
           mutate("cart/items/" + itemId, "PATCH", {
             expected_version: cart?.version,
             quantity,
-            max_eta_minutes: cart?.max_eta_minutes,
+            ...(cart?.max_eta_minutes !== undefined && { max_eta_minutes: cart.max_eta_minutes }),
           })
         }
         onRemove={(itemId) =>

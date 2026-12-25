@@ -66,7 +66,7 @@ class Limits:
         return replace(
             self,
             explicit=budget,
-            minutes=cmd.max_eta_minutes or self.minutes,
+            minutes=cmd.max_eta_minutes if cmd.max_eta_minutes is not None else self.minutes,
             deadline=cmd.deliver_by.astimezone(UTC)
             if cmd.deliver_by
             else self.deadline,
