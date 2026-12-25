@@ -388,6 +388,7 @@ export function Settings({
                       if (confirm("Delete this address?")) {
                         await api("addresses/" + a.id, "DELETE");
                         await load();
+                        await done();
                       }
                     }}
                     className="border border-[#f5c2c7] bg-white px-3 py-1.5 text-xs font-semibold text-[#b91c1c]"
@@ -419,7 +420,8 @@ export function Settings({
               );
               E(null);
               await load();
-              M("Address saved.");
+              await done();
+              M("Address saved. Search again for updated delivery estimates.");
             } catch {
               M("Check the address and coordinates.");
             }

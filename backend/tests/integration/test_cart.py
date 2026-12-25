@@ -545,3 +545,52 @@ async def test_invalidated_allergen_metadata_and_corrective_removal(shop, db):
     assert not (await client.delete(ITEMS + "/" + first["items"][0]["item_id"])).json()[
         "items"
     ]
+
+
+async def test_eta_edit_and_card_add_use_locked_cart(shop, db):
+    client, ids = shop
+    rice = await db.get(Dish, UUID(ids["rice"]))
+    rice.prep_minutes = 42  # fixture travel time is three minutes
+    rice.price_paise = 27200
+    await db.commit()
+
+    async def edit(minutes, version):
+        return await client.patch(
+            ROOT, json={"max_eta_minutes": minutes, "expected_version": version}
+        )
+
+    first = (await edit(30, 0)).json()
+    assert first["items"] == [] and first["max_eta_minutes"] == 30
+    denied = await add(client, ids["rice"])
+    rejected(denied, "ETA_EXCEEDED")
+    assert "45 minutes" in denied.json()["error"]["message"]
+    raised = (await edit(60, first["version"])).json()
+    assert (await read(client))["max_eta_minutes"] == 60
+    rejected(await edit(None, first["version"]), "CART_VERSION_CONFLICT")
+    rejected(await add(client, ids["rice"], max_eta_minutes=90), "STALE_CONSTRAINTS")
+    rejected(await add(client, ids["nuts"]), "ALLERGEN_CONFLICT")
+    rejected(await add(client, ids["rice"], quantity=2), "BUDGET_EXCEEDED")
+    added = (await add(client, ids["rice"], expected_version=raised["version"])).json()
+    assert added["estimated_delivery_minutes"] == 45 and added["max_eta_minutes"] == 60
+    preview = await client.post("/api/orders/preview")
+    assert preview.status_code == 200
+    assert preview.json()["estimated_delivery_minutes"] == 45
+    assert (await read(client))["items"] == added["items"]
+    rice.prep_minutes = 57
+    await db.commit()
+    assert (await read(client))["eligible_for_checkout"]
+    rice.prep_minutes += 1
+    await db.commit()
+    cart = await read(client)
+    assert cart["estimated_delivery_minutes"] == 61
+    assert cart["validation_issues"][0]["code"] == "ETA_EXCEEDED"
+    assert (
+        await client.patch(ROOT, json={"expected_version": cart["version"]})
+    ).json()["max_eta_minutes"] == 60
+    removed = (await edit(None, cart["version"])).json()
+    assert removed["max_eta_minutes"] is None and removed["eligible_for_checkout"]
+    limited = (await edit(45, removed["version"])).json()
+    cleared = (
+        await client.delete(ROOT, params={"expected_version": limited["version"]})
+    ).json()
+    assert cleared["items"] == [] and cleared["max_eta_minutes"] is None

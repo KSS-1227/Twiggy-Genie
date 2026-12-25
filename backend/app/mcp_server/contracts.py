@@ -55,13 +55,6 @@ class Change(Mutation):
     idempotency_key: Retry | None = None
 
 
-class UpdateConstraints(Change):
-    budget: Budget | None = None
-    authorize_budget_change: StrictBool = False
-    max_eta_minutes: Eta | None = None
-    deliver_by: AwareDatetime | None = None
-
-
 class Item(Change):
     item_id: UUID
 

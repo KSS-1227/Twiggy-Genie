@@ -92,6 +92,8 @@ async def retry_record(db, uid, key_value, action, item_id, cmd):
     if not key_value:
         return None, False
     fingerprint = f"{action}:{item_id}:{cmd.model_dump_json()}"
+    if action == "update_constraints":
+        fingerprint += ":" + ",".join(sorted(cmd.model_fields_set))
     payload = hashlib.sha256(fingerprint.encode()).digest()
     digest = hashlib.sha256(key_value.encode()).digest()
     prior = await db.scalar(
@@ -347,11 +349,14 @@ async def cart_operation(
     *,
     item_id: UUID | None = None,
     idempotency_key: str | None = None,
+    expected_cart_id: str | None = None,
 ) -> CartView:
     cmd = cmd or Mutation()
     uid = user.user_id
     async with db.begin():
         cart, rows = await lock_cart(db, user)
+        if expected_cart_id is not None and expected_cart_id != str(cart.id):
+            raise CartError("CART_VERSION_CONFLICT", current_version=cart.version)
         record, replay = await retry_record(
             db, uid, idempotency_key, action, item_id, cmd
         )
@@ -367,16 +372,23 @@ async def cart_operation(
             basket = await load_basket(db, uid, set(current), settings, now)
             return basket.evaluate(cart, current, limits)
         if action == "update_constraints":
-            # Update constraints without changing items
+            if not isinstance(cmd, Constraints):
+                raise TypeError("Expected cart constraints")
+            if (
+                "max_eta_minutes" in cmd.model_fields_set
+                and cmd.expected_version is None
+            ):
+                raise CartError("CART_VERSION_CONFLICT", current_version=cart.version)
             basket = await load_basket(db, uid, set(current), settings, now)
-            new_limits = limits.change(cmd, basket.profile) if isinstance(cmd, Constraints) else limits
+            new_limits = limits.change(cmd, basket.profile, edit_eta=True)
             if new_limits != limits:
                 view = basket.evaluate(cart, current, new_limits)
                 await save(db, cart, rows, current, new_limits, view)
-                if record:
-                    db.add(record)
-                return view
-            return basket.evaluate(cart, current, limits)
+            else:
+                view = basket.evaluate(cart, current, limits)
+            if record:
+                db.add(record)
+            return view
         proposed, target, quantity = propose(action, cmd, current, item_id)
         basket = await load_basket(
             db, uid, current.keys() | proposed.keys(), settings, now

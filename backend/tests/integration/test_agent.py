@@ -8,7 +8,7 @@ import sqlalchemy as sa
 import test_mcp
 from test_mcp import INJECTION, seed, token
 
-from app.models import Conversation, Order, OrderConfirmation
+from app.models import Conversation, Dish, Order, OrderConfirmation
 
 agent_backend = test_mcp.backend
 
@@ -260,3 +260,46 @@ async def test_stream_recovery(agent_backend):
     assert "order_status" not in resumed.text
     async with engine.connect() as conn:
         assert len((await conn.execute(sa.select(Order.id))).all()) == 1
+
+
+@pytest.mark.usefixtures("agent_setup")
+async def test_delivery_limit_across_conversations_and_card(agent_backend):
+    http, engine, _ = agent_backend
+    ids = await seed(engine)
+    async with engine.begin() as db:
+        await db.execute(sa.update(Dish).values(prep_minutes=45))
+    auth = await token(http, budget=300)
+    first, second = Chat(http, auth), Chat(http, auth)
+    headers = first.headers
+    location = {
+        "city": "Mumbai",
+        "label": "Fixture",
+        "details": "Simulated delivery",
+        "latitude": 19,
+        "longitude": 73,
+        "is_default": True,
+    }
+    assert (
+        await http.post("/api/addresses", headers=headers, json=location)
+    ).status_code == 201
+    await first("Set my delivery limit to 30 minutes", "CLARIFICATION")
+    await second("Set my delivery limit to 35 minutes", "CLARIFICATION")
+    await first("yes", "CLARIFICATION")
+    cart = (await http.get("/api/cart", headers=headers)).json()
+    assert cart["max_eta_minutes"] == 35 and not cart["items"]
+    eligible = await first("I can wait one hour", "RECOMMENDATIONS")
+    assert eligible["recommendations"][0]["eta_minutes"] == 45
+    card = await http.post(
+        "/api/cart/items", headers=headers, json={"dish_id": ids["Rice"]}
+    )
+    assert card.json()["max_eta_minutes"] == 60
+    await second("show my cart")
+    async with engine.connect() as db:
+        state = await db.scalar(
+            sa.select(Conversation.state).where(Conversation.id == second.cid)
+        )
+        assert state["preferences"]["eta"] == 60
+    await first("checkout", "ORDER_PREVIEW")
+    assert (await http.get("/api/orders", headers=headers)).json()["items"] == []
+    await first("confirm order", "ORDER_PLACED")
+    await first("track my order", "ORDER_TRACKING")

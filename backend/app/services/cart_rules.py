@@ -21,8 +21,9 @@ MESSAGES = {
     "CITY_MISMATCH": "Set a delivery city matching the restaurant and default address.",
     "INVALID_QUANTITY": "Choose a positive whole quantity within the configured limit.",
     "CART_VERSION_CONFLICT": "The cart has changed. Reload it and retry.",
-    "ETA_EXCEEDED": "Delivery cannot be estimated within the requested deadline.",
-    "ETA_UNKNOWN": "Delivery time cannot be calculated from the available location.",
+    "ETA_EXCEEDED": "Estimated delivery exceeds your active time limit.",
+    "ETA_UNKNOWN": "Confirm your delivery location so I can calculate the delivery time.",
+    "STALE_CONSTRAINTS": "The delivery limit changed. Refresh your cart and search again.",
     "IDEMPOTENCY_CONFLICT": "This key was used for another request. Use a new key.",
     "CART_ITEM_NOT_FOUND": "The requested cart item was not found.",
     "INACTIVE_USER": "This account is not available.",
@@ -36,7 +37,24 @@ class CartError(Exception):
         self.code = code
         self.status = status
         self.details = details
-        super().__init__(MESSAGES[code])
+        message = MESSAGES[code]
+        if (
+            code == "ETA_EXCEEDED"
+            and details.get("estimated_delivery_minutes") is not None
+        ):
+            message = eta_message(
+                details["estimated_delivery_minutes"], details["eta_limit_minutes"]
+            )
+        super().__init__(message)
+
+
+def eta_message(estimate, limit):
+    if limit < 1:
+        return f"Estimated delivery is {estimate} minutes. Your delivery deadline has passed."
+    return (
+        f"Estimated delivery is {estimate} minutes. Your current limit is {limit} minutes. "
+        "Choose a faster dish or explicitly change your delivery limit."
+    )
 
 
 @dataclass(frozen=True)
@@ -50,7 +68,7 @@ class Limits:
             self.explicit if self.explicit is not None else profile.default_budget_paise
         )
 
-    def change(self, cmd: Constraints, profile: Profile):
+    def change(self, cmd: Constraints, profile: Profile, *, edit_eta=False):
         budget = self.explicit
         current = self.budget(profile)
         if cmd.budget is not None:
@@ -63,10 +81,17 @@ class Limits:
                 raise CartError(
                     "BUDGET_AUTHORIZATION_REQUIRED", active_budget=to_rupees(current)
                 )
+        minutes = self.minutes
+        if edit_eta and "max_eta_minutes" in cmd.model_fields_set:
+            minutes = cmd.max_eta_minutes
+        elif cmd.max_eta_minutes is not None:
+            if minutes is not None and cmd.max_eta_minutes > minutes:
+                raise CartError("STALE_CONSTRAINTS")
+            minutes = cmd.max_eta_minutes
         return replace(
             self,
             explicit=budget,
-            minutes=cmd.max_eta_minutes if cmd.max_eta_minutes is not None else self.minutes,
+            minutes=minutes,
             deadline=cmd.deliver_by.astimezone(UTC)
             if cmd.deliver_by
             else self.deadline,
@@ -173,7 +198,9 @@ class Basket:
                 if eta is None:
                     flag("ETA_UNKNOWN")
                 elif eta > deadline:
-                    flag("ETA_EXCEEDED")
+                    issues.append(
+                        Issue(code="ETA_EXCEEDED", message=eta_message(eta, deadline))
+                    )
         amount = self.total(selections)
         budget = limits.budget(self.profile)
         if budget is not None and amount > budget:

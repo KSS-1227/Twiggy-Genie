@@ -6,13 +6,20 @@ from typing import TypedDict
 from langgraph.graph import END, START, StateGraph
 from langsmith import tracing_context
 from pydantic import ValidationError
+from sqlalchemy import and_, func, select
+from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.agent import actions, checkout, policy
 from app.agent.memory import REQUESTS, recall
 from app.agent.provider import ModelFailure, sanitize
 from app.agent.transport import ToolFailure, Tools
 from app.agent.types import Answer, Intent, Memory
-from app.models import Message
+from app.core.money import to_rupees
+from app.models import Cart, Message, Profile
+from app.schemas.cart import Constraints
+from app.services.cart import cart_operation
+from app.services.cart_rules import CartError
+from app.services.delivery import clock
 
 
 class State(TypedDict, total=False):
@@ -22,6 +29,10 @@ class State(TypedDict, total=False):
 
 
 def literal(text):
+    if " and " not in text and (
+        policy.delivery_change(text) is not None or text == "show me faster options"
+    ):
+        return Intent(action="search", faster=text == "show me faster options")
     selection = re.fullmatch(r"add (?:the )?(first|second|third)(?: one)?", text)
     if selection:
         return Intent(
@@ -84,10 +95,11 @@ def literal(text):
 
 
 class Turn:
-    def __init__(self, request, row, uid, bearer, key, payload, db, arrived):
+    def __init__(self, request, row, user, bearer, key, payload, db, arrived):
         self.settings = request.app.state.settings
         self.model = request.app.state.intent_provider
-        self.row, self.uid, self.key, self.db = row, uid, key, db
+        self.row, self.user, self.key, self.db = row, user, key, db
+        self.uid = user.user_id
         self.arrived = arrived
         self.start = perf_counter()
         self.raw = sanitize(payload.message)
@@ -106,8 +118,49 @@ class Turn:
         self.answer.clarification = question
         self.say("CLARIFICATION", question)
 
-    def load(self, state):
-        return {"memory": Memory.model_validate(self.row.state or {})}
+    async def load(self, state):
+        memory = Memory.model_validate(self.row.state or {})
+        with self.db.no_autoflush:
+            active = (
+                await self.db.execute(
+                    select(
+                        Cart.id,
+                        Cart.version,
+                        Cart.max_eta_minutes,
+                        func.coalesce(
+                            Cart.budget_paise, Profile.default_budget_paise
+                        ).label("budget"),
+                    )
+                    .select_from(Profile)
+                    .outerjoin(
+                        Cart,
+                        and_(Cart.user_id == Profile.user_id, Cart.status == "active"),
+                    )
+                    .where(Profile.user_id == self.user.user_id)
+                )
+            ).one_or_none()
+        self.version = active.version if active and active.id else 0
+        self.cart_id = str(active.id) if active and active.id else None
+        self.active_budget = (
+            to_rupees(active.budget) if active and active.budget is not None else None
+        )
+        self.active_eta = active.max_eta_minutes if active else None
+        if memory.cart and (memory.cart.get("cart_id"), memory.cart.get("version")) != (
+            self.cart_id,
+            self.version,
+        ):
+            memory.cart = None
+        if (
+            memory.resume
+            and memory.resume.eta
+            and (
+                memory.proposal_version != self.version
+                or memory.proposal_cart != self.cart_id
+            )
+        ):
+            memory.resume = None
+        memory.preferences.eta = self.active_eta
+        return {"memory": memory}
 
     async def understand(self, state):
         from app.api.events import emit
@@ -177,20 +230,49 @@ class Turn:
                 and i.eta > (prior_eta or 0)
             ):
                 m.preferences.eta = i.eta
-            # Persist ETA limit to cart so frontend Add button respects it
-            if m.preferences.eta != prior_eta and m.preferences.eta is not None:
-                try:
-                    await self.tools.call("view_cart", max_eta_minutes=m.preferences.eta)
-                except Exception:  # noqa: BLE001
-                    pass  # Cart update is best-effort, don't block conversation
         except ValueError:
             self.ask("What positive budget should I use?")
         return {"memory": m, "intent": i}
 
-    def resolve(self, state):
+    async def resolve(self, state):
         m, i = state["memory"], state["intent"]
         if self.answer.message:
             return {"route": "render"}
+        changes = {}
+        if m.preferences.eta != self.active_eta:
+            changes["max_eta_minutes"] = m.preferences.eta
+        if m.preferences.budget is not None:
+            if self.active_budget is not None:
+                m.preferences.budget = min(m.preferences.budget, self.active_budget)
+            if (
+                changes or i.budget is not None
+            ) and m.preferences.budget != self.active_budget:
+                changes["budget"] = m.preferences.budget
+        if changes:
+            try:
+                # Commit before search or MCP mutations, which use separate connections.
+                async with AsyncSession(
+                    self.db.bind, expire_on_commit=False
+                ) as session:
+                    view = await cart_operation(
+                        session,
+                        self.user,
+                        self.settings,
+                        clock(),
+                        "update_constraints",
+                        Constraints(
+                            expected_version=self.version,
+                            **changes,
+                        ),
+                        expected_cart_id=self.cart_id,
+                    )
+                m.cart = view.model_dump(mode="json")
+                self.version, self.cart_id = view.version, str(view.cart_id)
+                self.active_eta = view.max_eta_minutes
+            except CartError as err:
+                m.preferences.eta = self.active_eta
+                self.failure(ToolFailure(err.code, err.details))
+                return {"route": "render", "memory": m}
         if i.ordinal and i.action == "add" and i.ordinal > len(m.results):
             self.ask("Which dish should I look up?")
         elif i.action == "reply":
@@ -327,6 +409,8 @@ class Turn:
 
     def render(self, state):
         m = state["memory"]
+        if m.resume and m.resume.eta:
+            m.proposal_cart, m.proposal_version = self.cart_id, self.version
         m.clarification = self.answer.clarification
         self.answer.pending_action = m.phase if m.pending else None
         for entry in self.answer.tool_trace:
@@ -389,7 +473,7 @@ class Turn:
         graph.add_edge("persist", END)
         if self.settings.agent_iteration_limit < 10:
             self.say("ERROR", "The configured workflow limit is too low.")
-            await self.persist(self.load({}))
+            await self.persist(await self.load({}))
         else:
             with tracing_context(enabled=False):
                 await graph.compile().ainvoke(

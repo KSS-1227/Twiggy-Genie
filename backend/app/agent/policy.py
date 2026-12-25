@@ -58,6 +58,27 @@ def permitted(action, text):
     )
 
 
+def delivery_change(text):
+    """Only a literal request or a separately accepted proposal may relax an ETA."""
+    if re.fullmatch(
+        r"(?:please )?remove (?:my |the )?delivery (?:time )?(?:limit|restriction)",
+        text,
+    ):
+        return 0
+    change = re.fullmatch(
+        r"(?:please )?(?:i can wait(?: up to)?|(?:change|increase|extend|set|raise) "
+        r"(?:my |the )?delivery (?:time(?: limit)?|limit)(?: to)?) "
+        r"(one|an?|\d+) (minutes?|mins?|hours?|hrs?)(?: and (?:find|show|search for) [\w -]+)?",
+        text,
+    )
+    if change:
+        count = int(change[1]) if change[1].isdigit() else 1
+        minutes = count * (60 if change[2].startswith("h") else 1)
+        if 1 <= minutes <= 1440:
+            return minutes
+    return None
+
+
 def parse_literals(text, i):
     edits = {}
 
@@ -161,12 +182,11 @@ def merge(old: Preferences, i: Intent, text: str):
             )
         ):
             p.budget = limit
-    if i.eta is not None and (
-        not old.eta
-        or i.eta <= old.eta
-        or re.search(r"(?:wait|extend|instead|now|change|up to).*\d+\s*min", text)
-    ):
-        p.eta = i.eta
+    change = delivery_change(text)
+    if change is not None:
+        p.eta = change or None
+    elif i.eta is not None:
+        p.eta = min(i.eta, old.eta) if old.eta else i.eta
     for key in ("restaurant", "query", "cuisine", "quantity", "spice"):
         if getattr(i, key) is not None:
             setattr(p, key, getattr(i, key))

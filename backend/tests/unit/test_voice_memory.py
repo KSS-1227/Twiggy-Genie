@@ -131,9 +131,7 @@ async def test_eta_extension_is_offered_only_as_an_unapproved_proposal():
 
 @pytest.mark.asyncio
 async def test_eta_extension_never_suggests_a_limit_without_an_eligible_match():
-    memory = Memory(
-        preferences=Preferences(diet="veg", allergens=["peanuts"], eta=30)
-    )
+    memory = Memory(preferences=Preferences(diet="veg", allergens=["peanuts"], eta=30))
     calls = []
     messages = []
     tools = SimpleNamespace(
@@ -172,7 +170,9 @@ async def test_accepting_an_eta_proposal_updates_conversation_limit():
     turn.text = "yes"
     turn.accepting_resume = False
     turn.resuming = False
-    memory = Memory(preferences=Preferences(eta=30), resume=Intent(action="search", eta=60))
+    memory = Memory(
+        preferences=Preferences(eta=30), resume=Intent(action="search", eta=60)
+    )
     state = await turn.understand({"memory": memory})
     assert state["route"] == "merge" and turn.accepting_resume
     turn.merge({"memory": memory, "intent": state["intent"]})
@@ -180,7 +180,7 @@ async def test_accepting_an_eta_proposal_updates_conversation_limit():
 
 
 @pytest.mark.asyncio
-async def test_accepted_eta_limit_is_written_to_cart_without_relaxing_other_rules():
+async def test_conversational_add_does_not_replay_a_cached_eta():
     dish = {
         "dish_id": "D1",
         "dish_name": "Vegetable Bowl",
@@ -200,7 +200,14 @@ async def test_accepted_eta_limit_is_written_to_cart_without_relaxing_other_rule
     )
     updated = {
         "version": 4,
-        "items": [{"item_id": "I1", "dish_id": "D1", "dish_name": "Vegetable Bowl", "quantity": 1}],
+        "items": [
+            {
+                "item_id": "I1",
+                "dish_id": "D1",
+                "dish_name": "Vegetable Bowl",
+                "quantity": 1,
+            }
+        ],
         "total": "150.00",
         "delivery_fee": "0.00",
     }
@@ -215,7 +222,7 @@ async def test_accepted_eta_limit_is_written_to_cart_without_relaxing_other_rule
     )
     await change(turn, memory, Intent(action="add", ordinal=1))
     args = tools.call.await_args.kwargs
-    assert args["max_eta_minutes"] == 60
+    assert "max_eta_minutes" not in args
     assert args["budget"] == "300"
     assert memory.preferences.allergens == ["peanuts"]
 
@@ -253,3 +260,20 @@ def test_indian_meal_windows():
         "chaat",
         "biryani",
     ]
+
+
+@pytest.mark.parametrize(
+    ("text", "minutes"),
+    [
+        ("change delivery time to 60 minutes", 60),
+        ("i can wait one hour", 60),
+        ("increase my delivery limit to 45 minutes", 45),
+        ("remove my delivery time restriction", 0),
+        ("don't increase my delivery limit to 60 minutes", None),
+        ("can i wait one hour?", None),
+    ],
+)
+def test_explicit_delivery_changes(text, minutes):
+    from app.agent.policy import delivery_change
+
+    assert delivery_change(text) == minutes

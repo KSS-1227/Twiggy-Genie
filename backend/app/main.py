@@ -108,7 +108,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     @api.exception_handler(CartError)
     async def cart_error(request: Request, exc: CartError):
         return error(
-            request, exc.status, exc.code, MESSAGES[exc.code], details=exc.details
+            request, exc.status, exc.code, str(exc), details=exc.details
         )
 
     @api.exception_handler(groups.GroupError)

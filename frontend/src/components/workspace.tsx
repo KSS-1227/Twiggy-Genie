@@ -244,10 +244,14 @@ export default function Workspace() {
     });
   }
 
-  function mutate(path: string, method: string, body?: unknown) {
+  function mutate(path: string, method: string, body?: unknown, addedDish?: Dish) {
     void run(async () => {
       try {
-        await api(path, method, body);
+        const updated = await api<Cart>(path, method, body);
+        if (addedDish && updated.estimated_delivery_minutes != null &&
+            updated.estimated_delivery_minutes !== addedDish.eta_minutes) {
+          N(`Added to cart. The current estimate for your cart is ${updated.estimated_delivery_minutes} minutes.`);
+        }
       } finally {
         await sync();
       }
@@ -267,8 +271,7 @@ export default function Workspace() {
       dish_id: d.dish_id,
       quantity: 1,
       expected_version: cart?.version,
-      ...(cart?.max_eta_minutes !== undefined && { max_eta_minutes: cart.max_eta_minutes }),
-    });
+    }, d);
   }
 
   function fresh() {
@@ -944,7 +947,6 @@ export default function Workspace() {
           mutate("cart/items/" + itemId, "PATCH", {
             expected_version: cart?.version,
             quantity,
-            ...(cart?.max_eta_minutes !== undefined && { max_eta_minutes: cart.max_eta_minutes }),
           })
         }
         onRemove={(itemId) =>

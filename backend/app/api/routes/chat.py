@@ -138,7 +138,7 @@ async def chat(
             row = Conversation(id=uuid4(), user_id=uid, state={})
             db.add(row)
         emit("conversation_started", {"conversation_id": str(row.id)})
-        return await Turn(request, row, uid, token, key, payload, db, arrived).run()
+        return await Turn(request, row, user, token, key, payload, db, arrived).run()
 
 
 @router.post("/chat/stream")

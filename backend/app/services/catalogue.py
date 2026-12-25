@@ -8,7 +8,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.config import Settings
 from app.core.money import to_paise, to_rupees
-from app.models import Address, Profile
+from app.models import Address, Cart, Profile
 from app.models import Dish as D
 from app.models import Restaurant as R
 from app.schemas.catalogue import (
@@ -19,7 +19,7 @@ from app.schemas.catalogue import (
     Search,
 )
 from app.schemas.identity import Principal
-from app.services.cart_rules import CartError
+from app.services.cart_rules import CartError, Limits
 from app.services.delivery import (
     delivery_city,
     haversine,
@@ -317,7 +317,26 @@ async def search(
     dish_id: UUID | None = None,
     menu: bool = False,
     offset: int | None = None,
+    respect_cart_limit: bool = False,
 ):
+    cart = (
+        await db.execute(
+            sa.select(Cart.max_eta_minutes, Cart.deliver_by).where(
+                Cart.user_id == user.user_id, Cart.status == "active"
+            )
+        )
+    ).one_or_none()
+    if cart:
+        # Explicit search filters can explore alternatives before approval.
+        # The absolute deadline still applies to any relative estimate.
+        minutes = q.max_eta_minutes
+        if cart.max_eta_minutes is not None and (respect_cart_limit or minutes is None):
+            minutes = min(minutes or cart.max_eta_minutes, cart.max_eta_minutes)
+        q = q.model_copy(
+            update={
+                "max_eta_minutes": Limits(None, minutes, cart.deliver_by).eta_limit(now)
+            }
+        )
     profile, location, trips = await context(
         db, user.user_id, q, settings, now, restaurant_id
     )

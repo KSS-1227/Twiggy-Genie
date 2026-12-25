@@ -18,7 +18,9 @@ Now = Annotated[datetime, Depends(clock)]
 async def restaurants(
     request: Request, user: Current, db: DB, q: Filters, now: Now
 ) -> Results[RestaurantResult]:
-    return await search(db, user, q, request.app.state.settings, now)
+    return await search(
+        db, user, q, request.app.state.settings, now, respect_cart_limit=True
+    )
 
 
 @router.get("/restaurants/{restaurant_id}")
@@ -50,6 +52,7 @@ async def menu(
         now,
         restaurant_id=restaurant_id,
         menu=True,
+        respect_cart_limit=True,
     )
 
 

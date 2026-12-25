@@ -55,6 +55,13 @@ export function CartPanel({
         </button>
       </div>
 
+      {cart && (
+        <p className="mt-3 text-sm text-[#5b514a]">
+          Delivery limit: {cart.max_eta_minutes == null ? "None" : `${cart.max_eta_minutes} min`}.
+          {" "}Ask Genie to change it.
+        </p>
+      )}
+
       {!cart?.items.length ? (
         <div className="my-auto flex flex-col items-center py-12 text-center">
           <span className="inline-grid h-16 w-16 place-items-center rounded-2xl bg-[#fdf0e8] text-[#c94210]">

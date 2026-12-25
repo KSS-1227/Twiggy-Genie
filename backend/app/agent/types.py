@@ -51,6 +51,7 @@ class Intent(Input):
     spice: Literal["spicy", "medium", "mild"] | None = None
     quantity: int | None = Field(None, ge=1, le=1000)
     ordinal: int | None = Field(None, ge=1, le=50)
+    faster: bool = False
     cheaper: bool = False
     milder: bool = False
     same_restaurant: bool = False
@@ -84,6 +85,8 @@ class Memory(BaseModel):
     orders: list[dict] = []
     clarification: str | None = None
     resume: Intent | None = None
+    proposal_cart: str | None = None
+    proposal_version: int | None = None
     language: str = "en"
     phase: Literal[
         "IDLE",

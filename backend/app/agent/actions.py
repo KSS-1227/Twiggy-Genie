@@ -35,6 +35,8 @@ async def discover(turn, m, i, rid=None):
     if i.more:
         rid = rid or m.menu_id
     args = filters(p)
+    if i.faster:
+        args["sort_by"] = "fastest"
     if i.cheaper:
         if not m.results:
             return turn.ask("Which dish should I compare prices with?")
@@ -153,7 +155,7 @@ async def discover(turn, m, i, rid=None):
                         f"estimated at {proposed_limit} minutes. Would you like me "
                         f"to raise your limit to {proposed_limit} minutes and show it?"
                     )
-        else:
+        if not m.resume and not i.cheaper:
             turn.say(
                 "RECOMMENDATIONS",
                 f"I found no eligible dishes within your {p.eta}-minute limit "
@@ -284,8 +286,6 @@ async def change(turn, m, i):
             )
         if p.budget is not None:
             args["budget"] = str(p.budget)
-        if p.eta:
-            args["max_eta_minutes"] = p.eta
     name = {
         "add": "add_to_cart",
         "replace": "replace_cart_item",

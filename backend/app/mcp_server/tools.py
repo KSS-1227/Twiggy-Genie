@@ -46,9 +46,9 @@ TOOLS = {
         False,
     ),
     "view_cart": (
-        c.UpdateConstraints,
+        Input,
         cart.CartView,
-        "Inspect cart contents, totals and checkout issues. Optionally update ETA limit, budget or deadline.",
+        "Inspect cart contents, totals and checkout issues.",
         True,
         False,
     ),
@@ -199,12 +199,6 @@ async def execute(name, args, db, user, settings):
     if isinstance(args, c.Filters):
         return await browse(db, user, settings, args)
     if name == "view_cart":
-        # If constraints provided, update them; otherwise just view
-        if any(getattr(args, f, None) is not None for f in ["max_eta_minutes", "budget", "deliver_by"]):
-            cmd = cart.Constraints.model_validate(args.model_dump(exclude={"expected_version", "idempotency_key"}))
-            return await cart_operation(
-                db, user, settings, clock(), "update_constraints", cmd, idempotency_key=args.idempotency_key
-            )
         return await cart_operation(db, user, settings, clock())
     if name in CART:
         action, model = CART[name]
@@ -332,7 +326,7 @@ def build_server():
                 code, message = "INVALID_QUANTITY", MESSAGES["INVALID_QUANTITY"]
             details = {"fields": sorted(fields)}
         except CartError as exc:
-            code, message = exc.code, MESSAGES[exc.code]
+            code, message = exc.code, str(exc)
             details = jsonable_encoder(exc.details, custom_encoder={Decimal: str})
         except OrderError as exc:
             code, message = exc.code, str(exc)
