@@ -327,9 +327,6 @@ export function GroupOrdering({ transferred }: { transferred: () => void }) {
                     )}
                   </div>
                 </div>
-                    Subtotal {money(person.subtotal_paise / 100)}
-                  </span>
-                </div>
 
                 {!person.items.length ? (
                   <p className="pt-3 text-xs text-[#756a62]">
