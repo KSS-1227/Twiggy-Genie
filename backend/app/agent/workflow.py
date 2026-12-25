@@ -177,6 +177,12 @@ class Turn:
                 and i.eta > (prior_eta or 0)
             ):
                 m.preferences.eta = i.eta
+            # Persist ETA limit to cart so frontend Add button respects it
+            if m.preferences.eta != prior_eta and m.preferences.eta is not None:
+                try:
+                    await self.tools.call("view_cart", max_eta_minutes=m.preferences.eta)
+                except Exception:  # noqa: BLE001
+                    pass  # Cart update is best-effort, don't block conversation
         except ValueError:
             self.ask("What positive budget should I use?")
         return {"memory": m, "intent": i}

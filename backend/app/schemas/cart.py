@@ -85,4 +85,4 @@ class CartView(BaseModel):
     validation_issues: list[Issue]
 
 
-Action = Literal["view", "add", "set", "remove", "replace", "clear"]
+Action = Literal["view", "add", "set", "remove", "replace", "clear", "update_constraints"]

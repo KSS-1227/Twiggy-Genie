@@ -4,7 +4,7 @@ from uuid import UUID
 
 from fastapi import APIRouter, Depends, Header, Query, Request
 
-from app.schemas.cart import Add, CartView, Mutation, Replace, SetQuantity
+from app.schemas.cart import Add, CartView, Constraints, Mutation, Replace, SetQuantity
 from app.services.cart import cart_operation
 from app.services.delivery import clock
 from app.services.identity import DB, Current
@@ -21,6 +21,27 @@ Version = Annotated[int | None, Query(ge=0)]
 @router.get("")
 async def view(request: Request, user: Current, db: DB, now: Now) -> CartView:
     return await cart_operation(db, user, request.app.state.settings, now)
+
+
+@router.patch("")
+async def update_constraints(
+    payload: Constraints,
+    request: Request,
+    user: Current,
+    db: DB,
+    now: Now,
+    retry: RetryKey = None,
+) -> CartView:
+    """Update cart constraints (budget, ETA limit, deadline) without modifying items"""
+    return await cart_operation(
+        db,
+        user,
+        request.app.state.settings,
+        now,
+        "update_constraints",
+        payload,
+        idempotency_key=retry,
+    )
 
 
 @router.post("/items")

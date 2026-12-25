@@ -366,6 +366,17 @@ async def cart_operation(
         if replay or action == "view":
             basket = await load_basket(db, uid, set(current), settings, now)
             return basket.evaluate(cart, current, limits)
+        if action == "update_constraints":
+            # Update constraints without changing items
+            basket = await load_basket(db, uid, set(current), settings, now)
+            new_limits = limits.change(cmd, basket.profile) if isinstance(cmd, Constraints) else limits
+            if new_limits != limits:
+                view = basket.evaluate(cart, current, new_limits)
+                await save(db, cart, rows, current, new_limits, view)
+                if record:
+                    db.add(record)
+                return view
+            return basket.evaluate(cart, current, limits)
         proposed, target, quantity = propose(action, cmd, current, item_id)
         basket = await load_basket(
             db, uid, current.keys() | proposed.keys(), settings, now
