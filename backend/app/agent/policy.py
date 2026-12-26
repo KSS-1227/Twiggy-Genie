@@ -331,6 +331,15 @@ def parse_literals(text, i):
     return Intent.model_validate({**i.model_dump(), **edits})
 
 
+def explicit_budget(text):
+    match = re.fullmatch(
+        r"(?:please )?(?:(?:raise|increase|change|set|update|make|extend) (?:my |the )?budget(?: to)?|"
+        r"(?:my |mera |new )?budget (?:is|hai|to))\s*(?:₹|rs\.?|inr)?\s*(\d+(?:\.\d{1,2})?)",
+        text,
+    )
+    return Decimal(match[1]) if match else None
+
+
 def merge(old: Preferences, i: Intent, text: str):
     p = old.model_copy(deep=True)
     p.allergens = canonical_allergens(
@@ -344,16 +353,7 @@ def merge(old: Preferences, i: Intent, text: str):
         limit = Decimal(str(i.budget)) - (Decimal("0.01") if i.strict_budget else 0)
         if limit < 0:
             raise ValueError
-        # Allow budget increase if explicitly requested or if explicitly stated as new budget
-        budget_increase_requested = limit > (old.budget or 0) and re.search(
-            r"\b(?:(?:raise|increase|change|set|update|make|new|extend|now)\b.{0,20}budget|(?:budget|mera budget|my budget).{0,20}(?:is|hai|kar do|karo|badha do|increase)|up to)\D{0,16}\d",
-            text,
-        )
-        if (
-            old.budget is None
-            or limit <= old.budget
-            or budget_increase_requested
-        ):
+        if old.budget is None or limit <= old.budget or explicit_budget(text) == limit:
             p.budget = limit
     change = delivery_change(text)
     if change is not None:

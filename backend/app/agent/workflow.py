@@ -30,6 +30,9 @@ class State(TypedDict, total=False):
 
 
 def literal(text):
+    budget = policy.explicit_budget(text)
+    if budget is not None:
+        return Intent(action="cart", budget=float(budget))
     command = policy.contextual_command(text)
     if command:
         return command
@@ -363,7 +366,6 @@ class Turn:
         m.intent, m.language = i.action, i.language
         try:
             prior_eta = m.preferences.eta
-            prior_budget = m.preferences.budget
             m.preferences = policy.merge(m.preferences, i, self.text)
             if (
                 self.accepting_resume
@@ -372,17 +374,6 @@ class Turn:
                 and i.eta > (prior_eta or 0)
             ):
                 m.preferences.eta = i.eta
-            # Persist budget and ETA changes to cart
-            if m.preferences.budget != prior_budget and m.preferences.budget is not None:
-                try:
-                    await self.tools.call("view_cart", budget=str(m.preferences.budget), authorize_budget_change=True)
-                except Exception:  # noqa: BLE001
-                    pass
-            if m.preferences.eta != prior_eta and m.preferences.eta is not None:
-                try:
-                    await self.tools.call("view_cart", max_eta_minutes=m.preferences.eta)
-                except Exception:  # noqa: BLE001
-                    pass
         except ValueError:
             self.ask("What positive budget should I use?")
         return {"memory": m, "intent": i}
@@ -395,8 +386,17 @@ class Turn:
         if m.preferences.eta != self.active_eta:
             changes["max_eta_minutes"] = m.preferences.eta
         if m.preferences.budget is not None:
-            if self.active_budget is not None:
-                m.preferences.budget = min(m.preferences.budget, self.active_budget)
+            if (
+                self.active_budget is not None
+                and m.preferences.budget > self.active_budget
+            ):
+                if (
+                    i.budget is not None
+                    and policy.explicit_budget(self.text) == m.preferences.budget
+                ):
+                    changes["authorize_budget_change"] = True
+                else:
+                    m.preferences.budget = self.active_budget
             if (
                 changes or i.budget is not None
             ) and m.preferences.budget != self.active_budget:
@@ -422,8 +422,10 @@ class Turn:
                 m.cart = view.model_dump(mode="json")
                 self.version, self.cart_id = view.version, str(view.cart_id)
                 self.active_eta = view.max_eta_minutes
+                self.active_budget = view.active_budget
             except CartError as err:
                 m.preferences.eta = self.active_eta
+                m.preferences.budget = self.active_budget
                 self.failure(ToolFailure(err.code, err.details))
                 return {"route": "render", "memory": m}
         if i.ordinal and i.action == "add" and i.ordinal > len(m.results):
@@ -513,7 +515,11 @@ class Turn:
         if err.code == "BUDGET_EXCEEDED":
             over = err.details.get("amount_exceeded")
             proposed = err.details.get("proposed_total")
-            required = Decimal(proposed) if proposed else (Decimal(over) if over else Decimal("0"))
+            required = (
+                Decimal(proposed)
+                if proposed
+                else (Decimal(over) if over else Decimal("0"))
+            )
             self.ask(
                 f"That would exceed your budget by ₹{over}. "
                 f"Reply 'Keep one', 'Find cheaper', or 'Increase budget to ₹{int(required.to_integral_value())}'."

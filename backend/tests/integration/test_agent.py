@@ -347,6 +347,24 @@ async def test_delivery_limit_across_conversations_and_card(agent_backend):
 
 
 @pytest.mark.usefixtures("agent_setup")
+async def test_explicit_budget_change(agent_backend):
+    http, engine, _ = agent_backend
+    await seed(engine)
+    c = Chat(http, await token(http, budget=300))
+    await c("add rice", "CART_UPDATED")
+    await c("Find rice under 400", "RECOMMENDATIONS")
+    before = (await http.get("/api/cart", headers=c.headers)).json()
+    assert before["active_budget"] == "300.00"
+    await c("Increase budget to ₹450.50", "TEXT")
+    after = (await http.get("/api/cart", headers=c.headers)).json()
+    assert after["active_budget"] == "450.50"
+    assert after["version"] == before["version"] + 1
+    assert after["items"] == before["items"]
+    await c("Make it two", "CART_UPDATED")
+    assert not (await http.get("/api/orders", headers=c.headers)).json()["items"]
+
+
+@pytest.mark.usefixtures("agent_setup")
 async def test_budget_recovery_and_explicit_eta_followups(agent_backend):
     http, engine, _ = agent_backend
     await seed(engine)
