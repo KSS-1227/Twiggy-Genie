@@ -6,6 +6,7 @@ import sqlalchemy as sa
 from fastapi import APIRouter, Request
 from pydantic import BaseModel, ConfigDict, Field
 
+from app.core.money import MAX_PAISE
 from app.models import Cart, Dish, GroupCart, Profile, Restaurant
 from app.services.cart import (
     checkout_basket,
@@ -38,6 +39,12 @@ class Quantity(BaseModel):
     version: int = Field(ge=0, strict=True)
 
 
+class GroupBudget(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    version: int = Field(ge=0, strict=True)
+    budget_paise: int = Field(ge=0, le=MAX_PAISE, strict=True)
+
+
 class Transfer(BaseModel):
     model_config = ConfigDict(extra="forbid")
     approved: bool
@@ -62,8 +69,15 @@ def active(group):
 
 @router.post("")
 async def create(user: Current, db: DB):
+    budget = await db.scalar(
+        sa.select(Profile.default_budget_paise).where(Profile.user_id == user.user_id)
+    )
     group = GroupCart(
-        host_id=user.user_id, version=0, closed=False, members={str(user.user_id): {}}
+        host_id=user.user_id,
+        version=0,
+        closed=False,
+        members={str(user.user_id): {}},
+        budget_paise=budget,
     )
     db.add(group)
     await db.flush()
@@ -152,8 +166,13 @@ async def snapshot(db, group, uid):
                 "subtotal_paise": sum(i["subtotal_paise"] for i in items),
             }
         )
+    total = sum(p["subtotal_paise"] for p in participants)
     return {
         "id": group.id,
+        "budget_paise": group.budget_paise,
+        "remaining_paise": group.budget_paise - total
+        if group.budget_paise is not None
+        else None,
         "version": group.version,
         "closed": group.closed,
         "host": uid == group.host_id,
@@ -161,13 +180,27 @@ async def snapshot(db, group, uid):
         if restaurant
         else None,
         "participants": participants,
-        "total_paise": sum(p["subtotal_paise"] for p in participants),
+        "total_paise": total,
     }
 
 
 @router.get("/{group_id}")
 async def view(group_id: UUID, user: Current, db: DB):
     return await snapshot(db, await group_for(db, group_id, user.user_id), user.user_id)
+
+
+@router.patch("/{group_id}/budget")
+async def update_budget(group_id: UUID, payload: GroupBudget, user: Current, db: DB):
+    group = await group_for(db, group_id, user.user_id, write=True, host=True)
+    active(group)
+    if group.version != payload.version:
+        raise CartError("CART_VERSION_CONFLICT")
+    if group.budget_paise != payload.budget_paise:
+        group.budget_paise = payload.budget_paise
+        group.version += 1
+    result = await snapshot(db, group, user.user_id)
+    await db.commit()
+    return result
 
 
 async def validate(db, uid, lines, settings, cart, limits, participant):
@@ -177,6 +210,10 @@ async def validate(db, uid, lines, settings, cart, limits, participant):
     result = basket.evaluate(cart, lines, limits)
     if result.validation_issues:
         issue = result.validation_issues[0]
+        if participant == "Host" and issue.code == "BUDGET_EXCEEDED":
+            raise CartError(
+                issue.code, amount_exceeded=-result.remaining_budget, group_budget=True
+            )
         raise CartError(
             issue.code,
             participant=participant,
@@ -229,7 +266,11 @@ async def quantity(
             selections(lines),
             request.app.state.settings,
             Cart(version=0),
-            Limits(None, None, None),
+            Limits(
+                group.budget_paise if user.user_id == group.host_id else None,
+                None,
+                None,
+            ),
             participant_labels(group)[uid],
         )
     else:
@@ -289,16 +330,21 @@ async def transfer(
             combined[did] = combined.get(did, 0) + qty
     if not combined:
         raise GroupError(409, "The group cart is empty.")
-    limits = Limits(cart.budget_paise, cart.max_eta_minutes, cart.deliver_by)
+    limits = Limits(group.budget_paise, cart.max_eta_minutes, cart.deliver_by)
     proposed = selections(combined)
     cart.source_group_id = group.id
     group.closed = True
     basket = await checkout_basket(db, user.user_id, cart, proposed, settings, clock())
     result = basket.evaluate(cart, proposed, limits)
-    if result.validation_issues:
-        raise CartError(result.validation_issues[0].code)
     if result.total != money(payload.total_paise):
         raise GroupError(409, "The total changed. Review the latest group cart.")
+    if result.validation_issues:
+        code = result.validation_issues[0].code
+        if code == "BUDGET_EXCEEDED":
+            raise CartError(
+                code, amount_exceeded=-result.remaining_budget, group_budget=True
+            )
+        raise CartError(code)
     await save(db, cart, existing, proposed, limits, result)
     await db.flush()
     _, rows = await lock_cart(db, user)

@@ -28,6 +28,8 @@ type Group = {
   closed: boolean;
   host: boolean;
   total_paise: number;
+  budget_paise: number | null;
+  remaining_paise: number | null;
   restaurant?: {id: string; name: string} | null;
   participants: {
     label: string;
@@ -50,12 +52,15 @@ export function GroupOrdering({ transferred, checkout }: { transferred: () => Pr
   const [busy, setBusy] = useState(false);
   const [browse, setBrowse] = useState(false);
   const [approval, setApproval] = useState<Group>();
+  const [editingBudget, setEditingBudget] = useState(false);
+  const shortfall = Math.max(0, -(group?.remaining_paise ?? 0));
   const submitting = useRef(false);
   const path = "groups/" + id;
 
   useEffect(() => {
     const readInvitation = () => {
       const invite = new URLSearchParams(location.hash.slice(1)).get("group-invite");
+      setEditingBudget(false);
       setToken(invite || "");
       setGroup(undefined);
       setApproval(undefined);
@@ -109,6 +114,7 @@ export function GroupOrdering({ transferred, checkout }: { transferred: () => Pr
   }
 
   function open(next: string) {
+    setEditingBudget(false);
     setGroup(undefined);
     setApproval(undefined);
     setLink("");
@@ -312,7 +318,7 @@ export function GroupOrdering({ transferred, checkout }: { transferred: () => Pr
           )}
 
           {/* Participants */}
-          <div className="space-y-3">
+          <div id="group-basket" className="space-y-3">
             {group.participants.map((person, i) => (
               <div
                 className="rounded-2xl border border-[#e7ddd0] bg-white p-4 shadow-[var(--shadow-sm)]"
@@ -425,6 +431,49 @@ export function GroupOrdering({ transferred, checkout }: { transferred: () => Pr
               <p className="tabular text-2xl font-extrabold text-[#c94210]">
                 {money(group.total_paise / 100)}
               </p>
+              <p className="text-sm">Active group budget {group.budget_paise == null ? "Not set" : money(group.budget_paise / 100)}</p>
+              <p className="text-sm">Remaining budget {group.remaining_paise == null ? "—" : money(group.remaining_paise / 100)}</p>
+              {group.host && !group.closed && !editingBudget && (
+                <button type="button" disabled={busy} onClick={() => {
+                  setApproval(undefined);
+                  setEditingBudget(true);
+                }}>{shortfall ? "Update budget" : "Edit budget"}</button>
+              )}
+              {group.host && !group.closed && editingBudget && (
+                <form className="flex flex-wrap gap-2 mt-2" onSubmit={(event) => {
+                  event.preventDefault();
+                  const value = new FormData(event.currentTarget).get("budget");
+                  const paise = Math.round(Number(value) * 100);
+                  if (!Number.isSafeInteger(paise)) {
+                    setError("Enter a valid group budget.");
+                    return;
+                  }
+                  void action(async () => {
+                    const next = await api<Group>(path + "/budget", "PATCH", {
+                      version: group.version, budget_paise: paise,
+                    });
+                    setGroup(prev => prev && prev.version > next.version ? prev : next);
+                    setEditingBudget(false);
+                  });
+                }}>
+                  <label>Group budget (₹)
+                    <input name="budget" type="number" min="0" step="0.01" required
+                      defaultValue={group.budget_paise == null ? "" : group.budget_paise / 100} />
+                  </label>
+                  <button type="submit" className="primary px-3" disabled={busy}>Save budget</button>
+                  <button type="button" disabled={busy} onClick={() => setEditingBudget(false)}>Cancel</button>
+                </form>
+              )}
+              {shortfall > 0 && !group.closed && (
+                <div role="alert" className="text-sm text-[#991b1b]">
+                  Group total exceeds the budget by {money(shortfall / 100)}.
+                  <button type="button" onClick={() => {
+                    setApproval(undefined);
+                    setEditingBudget(false);
+                    document.getElementById("group-basket")?.scrollIntoView();
+                  }}>Edit group basket</button>
+                </div>
+              )}
             </div>
 
             {!group.closed && (
@@ -441,7 +490,7 @@ export function GroupOrdering({ transferred, checkout }: { transferred: () => Pr
                   group.participants.some((person) => person.items.length > 0) && (
                     <button
                       type="button"
-                      disabled={busy}
+                      disabled={busy || shortfall > 0 || editingBudget}
                       onClick={() => setApproval(group)}
                       className="primary px-5"
                     >
@@ -482,6 +531,7 @@ export function GroupOrdering({ transferred, checkout }: { transferred: () => Pr
                 Move {money(approval.total_paise / 100)} of group items into
                 your empty personal cart? Checkout requires separate
                 confirmation.
+                {approval.budget_paise != null && ` Group budget ${money(approval.budget_paise / 100)}.`}
               </p>
               {error && <p role="alert" className="text-red-800">{error}</p>}
               {group.version !== approval.version && <button type="button" onClick={() => setApproval(group)}>Basket changed. Review updated total</button>}
@@ -499,6 +549,7 @@ export function GroupOrdering({ transferred, checkout }: { transferred: () => Pr
                   className="primary px-5"
                   disabled={
                     busy ||
+                    shortfall > 0 ||
                     approval.version !== group.version ||
                     approval.total_paise !== group.total_paise
                   }

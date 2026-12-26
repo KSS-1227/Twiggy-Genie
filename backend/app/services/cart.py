@@ -122,9 +122,18 @@ async def checkout_basket(db, uid, cart, lines, settings, now):
         personal = await load_basket(db, member_id, set(selections), settings, now)
         if personal.products.keys() != selections.keys():
             raise CartError("DISH_UNAVAILABLE", participant=participant)
-        check = personal.evaluate(Cart(version=0), selections, Limits(None, None, None))
-        if check.validation_issues:
-            issue = check.validation_issues[0]
+        participant_budget = group.budget_paise if member_id == uid else None
+        check = personal.evaluate(
+            Cart(version=0), selections, Limits(participant_budget, None, None)
+        )
+        # The combined basket enforces the host's budget against the full total.
+        issues = [
+            issue
+            for issue in check.validation_issues
+            if member_id != uid or issue.code != "BUDGET_EXCEEDED"
+        ]
+        if issues:
+            issue = issues[0]
             names = ", ".join(
                 line.dish_name
                 for line in check.items
@@ -433,6 +442,8 @@ async def cart_operation(
         if action == "update_constraints":
             if not isinstance(cmd, Constraints):
                 raise TypeError("Expected cart constraints")
+            if cart.source_group_id and cmd.budget is not None:
+                raise CartError("GROUP_CART_LOCKED")
             if (
                 "max_eta_minutes" in cmd.model_fields_set
                 and cmd.expected_version is None
@@ -452,6 +463,7 @@ async def cart_operation(
             if action != "clear":
                 raise CartError("GROUP_CART_LOCKED")
             cart.source_group_id = None
+            limits = Limits(None, None, None)
         proposed, target, quantity = propose(action, cmd, current, item_id)
         basket = await load_basket(
             db, uid, current.keys() | proposed.keys(), settings, now

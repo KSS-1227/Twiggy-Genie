@@ -40,6 +40,8 @@ class CartError(Exception):
         self.status = status
         self.details = details
         message = MESSAGES[code]
+        if code == "BUDGET_EXCEEDED" and details.get("group_budget"):
+            message = f"Group total exceeds the budget by ₹{details['amount_exceeded']}. Update budget or edit group basket."
         if (
             code == "ETA_EXCEEDED"
             and details.get("estimated_delivery_minutes") is not None

@@ -322,6 +322,7 @@ class Message(Entity):
 
 class GroupCart(Entity):
     __tablename__ = "group_carts"
+    budget_paise: Mapped[int | None] = amount("budget_paise")
     host_id: Mapped[UUID] = ref("users")
     invite_digest: Mapped[bytes | None] = col(unique=True)
     version: Mapped[int] = col(sa.BigInteger)
