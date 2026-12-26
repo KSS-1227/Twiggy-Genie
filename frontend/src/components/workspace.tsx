@@ -63,15 +63,29 @@ export default function Workspace() {
   const [recentOrders, setRecentOrders] = useState<Order[]>([]);
 
   useEffect(() => {
-    const t = setTimeout(() => {
-      if (new URLSearchParams(location.hash.slice(1)).has("group-invite"))
+    const showInvitation = () => {
+      if (new URLSearchParams(location.hash.slice(1)).has("group-invite")) {
         V("Group order");
+        Nav(false);
+        Sheet(false);
+      }
+    };
+    const t = setTimeout(() => {
+      if (sessionStorage.getItem("twiggy-group-view")) V("Group order");
+      showInvitation();
     }, 0);
+    window.addEventListener("hashchange", showInvitation);
     return () => {
       clearTimeout(t);
+      window.removeEventListener("hashchange", showInvitation);
       controller.current?.abort();
     };
   }, []);
+
+  useEffect(() => {
+    if (view === "Group order") sessionStorage.setItem("twiggy-group-view", "1");
+    else if (profile) sessionStorage.removeItem("twiggy-group-view");
+  }, [view, profile]);
 
   const [voiceLang, VL] = useState("en-IN");
   const [autoVoice, AV] = useState(false);
@@ -538,12 +552,15 @@ export default function Workspace() {
               done={async () => {
                 await init();
                 fresh();
-                V("Profile");
+                V(new URLSearchParams(location.hash.slice(1)).has("group-invite")
+                  ? "Group order"
+                  : "Profile");
               }}
             />
           ) : view === "Group order" ? (
             <GroupOrdering
-              transferred={() => {
+              transferred={sync}
+              checkout={() => {
                 V("Genie");
                 Sheet(true);
                 void sync().catch(() => N("Cart refresh failed."));
@@ -677,6 +694,7 @@ export default function Workspace() {
                                 >
                                   <span className="font-medium text-[#1e1916]">
                                     {i.quantity} × {i.dish_name}
+                                    {i.allocations?.map(a => <small className="block" key={a.participant}>{a.participant} · {a.diet} × {a.quantity}</small>)}
                                   </span>
                                   <span className="tabular font-bold text-[#1e1916]">
                                     {money(i.line_total)}

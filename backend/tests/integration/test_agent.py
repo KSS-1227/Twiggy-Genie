@@ -34,6 +34,17 @@ mcp_tools.browse=traced_browse
         if request.node.name == "test_delivery_limit_across_conversations_and_card"
         else ""
     )
+    if request.node.name == "test_multilingual_cart_turns":
+        capture = """
+import json
+from app.agent.transport import Tools
+original_call=Tools.call
+async def capture_call(self, name, **args):
+    values={k:v for k,v in args.items() if k in {"quantity","max_price","spice_level","excluded_allergens","sort_by","diet"}}
+    print("CHECK_TOOL",json.dumps([name,values],default=str),flush=True)
+    return await original_call(self,name,**args)
+Tools.call=capture_call
+"""
     return (
         capture
         + """
@@ -44,6 +55,8 @@ async def model(settings,text,memory,usage):
         "Find food":{"action":"search"},
         "Find rice under 400":{"action":"search","query":"Rice","budget":400},
         "add rice":{"action":"add","query":"Rice"},
+        "add ricce":{"action":"add","query":"ricce"},
+        "swap rice for something less spicy":{"action":"replace","target":"Rice","milder":True},
         "add feast":{"action":"add","query":"Feast"},
         "add meat":{"action":"add","query":"Meat"},
         "add peanuts":{"action":"add","query":"Peanut"},
@@ -366,3 +379,159 @@ async def test_budget_recovery_and_explicit_eta_followups(agent_backend):
         else:
             assert result["recommendations"] and limit == 60
         assert not (await http.get("/api/orders", headers=c.headers)).json()["items"]
+
+
+@pytest.mark.usefixtures("agent_setup")
+async def test_grounded_typo_and_lower_spice_swap(agent_backend):
+    http, engine, _ = agent_backend
+    ids = await seed(engine)
+    async with engine.begin() as db:
+        await db.execute(
+            sa.update(Dish).where(Dish.id == ids["Rice"]).values(spice="spicy")
+        )
+        await db.execute(
+            sa.update(Dish).where(Dish.id == ids["Dal"]).values(spice="medium")
+        )
+    c = Chat(http, await token(http, budget=400))
+    offer = await c("add ricce", "CLARIFICATION")
+    assert offer["recommendations"][0]["dish_name"] == "Rice"
+    added = await c("first dish", "CART_UPDATED")
+    assert added["cart"]["items"][0]["dish_id"] == ids["Rice"]
+    await c("make it two", "CART_UPDATED")
+    for request, reply in (("swap the ricce for something less spicy","keep original"), ("replace it with something less spicy","pehla wala")):
+        offer = await c(request, "CLARIFICATION")
+        assert [d["dish_name"] for d in offer["recommendations"]] == ["Dal"]
+        result = await c(reply)
+        cart = (await http.get("/api/cart", headers=c.headers)).json()
+        expected = "Rice" if reply == "keep original" else "Dal"
+        assert cart["items"][0]["dish_name"] == expected
+        assert cart["items"][0]["quantity"] == 2
+        if reply == "pehla wala":
+            assert result["tool_trace"][-1]["tool"] == "replace_cart_item"
+    async with engine.begin() as db:
+        await db.execute(sa.update(Dish).where(Dish.id == ids["Dal"]).values(spice=None))
+    no_match = await c("replace it with something less spicy", "CLARIFICATION")
+    assert not no_match["recommendations"]
+    assert "unchanged" in no_match["message"]
+    await c("keep original", "TEXT")
+    cart = (await http.get("/api/cart", headers=c.headers)).json()
+    assert [(x["dish_name"], x["quantity"]) for x in cart["items"]] == [("Dal",2)]
+    assert not (await http.get("/api/orders", headers=c.headers)).json()["items"]
+
+@pytest.mark.usefixtures("agent_setup")
+async def test_multilingual_cart_turns(agent_backend):
+    http, engine, log = agent_backend
+    ids = await seed(engine)
+    async with engine.begin() as db:
+        await db.execute(
+            sa.update(Dish)
+            .where(Dish.id == ids["Rice"])
+            .values(price_paise=18400, spice="spicy")
+        )
+        await db.execute(
+            sa.update(Dish).where(Dish.id == ids["Dal"]).values(spice="mild")
+        )
+    traces = []
+    for add, set_two, named, mild in [
+        ("add rice", "Make it two", "Make it two", "something less spicy"),
+        (
+            "Rice daal do",
+            "Isko do kar do",
+            "Rice ko do kardo",
+            "Kuch kam theeka bathao",
+        ),
+    ]:
+        c = Chat(http, await token(http, budget=300))
+        start = len(log.read_bytes())
+        await c(add, "CART_UPDATED")
+        for cmd in (set_two, named):
+            r = await c(cmd, "CLARIFICATION")
+            assert "budget" in r["message"]
+            assert [t["tool"] for t in r["tool_trace"]] == ["update_cart_item"]
+        results = await c(mild, "RECOMMENDATIONS")
+        assert [r["dish_name"] for r in results["recommendations"]] == ["Dal"]
+        cart = (await http.get("/api/cart", headers=c.headers)).json()
+        assert [(r["dish_name"], r["quantity"]) for r in cart["items"]] == [("Rice", 1)]
+        async with engine.connect() as db:
+            state = await db.scalar(
+                sa.select(Conversation.state).where(Conversation.id == c.cid)
+            )
+        assert state["preferences"]["quantity"] == 1 and state["resume"] is None
+        calls = [
+            json.loads(line.split("CHECK_TOOL ", 1)[1])
+            for line in log.read_bytes()[start:].decode().splitlines()
+            if "CHECK_TOOL " in line
+        ]
+        assert [
+            args["quantity"] for name, args in calls if name == "update_cart_item"
+        ] == [2, 2]
+        args = next(
+            args for name, args in reversed(calls) if name == "search_restaurants"
+        )
+        assert args["spice_level"] == "mild" and args.get("sort_by") != "price_asc"
+        traces.append(calls)
+    assert traces[0] == traces[1]
+
+
+@pytest.mark.usefixtures("agent_setup")
+async def test_equivalent_cart_journeys(agent_backend):
+    http, engine, _ = agent_backend
+    ids = await seed(engine)
+    async with engine.begin() as db:
+        await db.execute(
+            sa.update(Dish)
+            .where(Dish.id == ids["Rice"])
+            .values(spice="spicy", price_paise=18400)
+        )
+        await db.execute(
+            sa.update(Dish).where(Dish.id == ids["Dal"]).values(spice="mild")
+        )
+    journeys = [
+        [
+            "add rice",
+            "add two more",
+            "remove one",
+            "something cheaper",
+            "swap rice for something less spicy",
+            "remove it",
+            "add dal",
+            "checkout",
+            "confirm order",
+            "cancel my order",
+        ],
+        [
+            "Rice daal do",
+            "isko do aur kar do",
+            "isko ek kam kar do",
+            "kuch sasta batao",
+            "isko kam teekha se badal do",
+            "isko hata do",
+            "Dal daal do",
+            "checkout karo",
+            "haan order confirm karo",
+            "mera order cancel kardo",
+        ],
+    ]
+    for add, inc, dec, cheap, swap, remove, again, preview, approve, cancel in journeys:
+        c = Chat(http, await token(http, budget=1500))
+        await c(add, "CART_UPDATED")
+        assert (await c(inc, "CART_UPDATED"))["cart"]["items"][0]["quantity"] == 3
+        assert (await c(dec, "CART_UPDATED"))["cart"]["items"][0]["quantity"] == 2
+        assert (await c(cheap, "RECOMMENDATIONS"))["recommendations"][0][
+            "dish_name"
+        ] == "Dal"
+        options = await c(swap, "CLARIFICATION")
+        assert options["recommendations"][0]["dish_name"] == "Dal"
+        changed = await c("Swap", "CART_UPDATED")
+        assert [(r["dish_name"], r["quantity"]) for r in changed["cart"]["items"]] == [
+            ("Dal", 2)
+        ]
+        await c(remove, "CART_UPDATED")
+        await c(again, "CART_UPDATED")
+        await c(preview, "ORDER_PREVIEW")
+        assert not (await http.get("/api/orders", headers=c.headers)).json()["items"]
+        await c(approve, "ORDER_PLACED")
+        await c(cancel, "ORDER_TRACKING")
+        assert (await http.get("/api/orders", headers=c.headers)).json()["items"][0][
+            "status"
+        ] == "CANCELLED"

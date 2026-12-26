@@ -29,6 +29,9 @@ class State(TypedDict, total=False):
 
 
 def literal(text):
+    command = policy.contextual_command(text)
+    if command:
+        return command
     if policy.delivery_followup(text) and policy.delivery_change(text) is not None:
         return Intent(action="search")
     if text == "show me faster options":
@@ -49,7 +52,6 @@ def literal(text):
             action="add", ordinal=["first", "second", "third"].index(selection[1]) + 1
         )
     variants = {
-        "isko do kar de": Intent(action="set", quantity=2, language="hinglish"),
         "peanuts bilkul nahi hona chahiye": Intent(
             action="search", allergens=["peanuts"], language="hinglish"
         ),
@@ -117,6 +119,7 @@ class Turn:
         self.answer = Answer(conversation_id=row.id, message="")
         self.tools = Tools(self.settings, bearer, key, self.answer)
         self.resuming = False
+        self.selected_proposed_dish = False
         self.accepting_resume = False
         self.edit = False
         self.recovery_offer = None
@@ -163,7 +166,7 @@ class Turn:
             memory.cart = None
         if (
             memory.resume
-            and memory.resume.eta
+            and (memory.resume.eta or memory.dish_choice or memory.source_choices)
             and (
                 memory.proposal_version != self.version
                 or memory.proposal_cart != self.cart_id
@@ -186,8 +189,78 @@ class Turn:
         m = state["memory"]
         if m.resume and m.offer_expires and self.arrived >= m.offer_expires:
             m.resume = None
+        if m.resume and (m.dish_choice or m.source_choices) and not m.pending:
+            if self.text == "explore alternatives" and m.dish_choice and not m.results:
+                return {
+                    "route": "merge",
+                    "intent": Intent(action="search", same_restaurant=True),
+                }
+            reply = {"pehla wala": "first", "pehli wali": "first"}.get(
+                self.text, self.text
+            )
+            match = re.fullmatch(
+                r"(?:the |option )?(first|second|third|one|two|three|[1-3])(?: one| dish| option)?",
+                reply,
+            )
+            ordinal = None
+            if match:
+                ordinal = {
+                    "first": 1,
+                    "second": 2,
+                    "third": 3,
+                    "one": 1,
+                    "two": 2,
+                    "three": 3,
+                }.get(match[1]) or int(match[1])
+            elif (
+                self.text in policy.SEARCH_ASSENT
+                or (
+                    m.resume.action == "replace"
+                    and self.text in {"swap", "swap it", "replace it"}
+                )
+            ) and len(m.source_choices or m.results) == 1:
+                ordinal = 1
+            if self.text in {"keep original", "keep the original"}:
+                m.resume = None
+                m.dish_choice = False
+                self.say("TEXT", "Okay, your cart is unchanged.")
+                return {"route": "render", "memory": m}
+            if ordinal and m.source_choices and ordinal <= len(m.source_choices):
+                self.resuming = True
+                return {
+                    "route": "merge",
+                    "intent": m.resume.model_copy(
+                        update={
+                            "target": m.source_choices[ordinal - 1],
+                            "ordinal": None,
+                        }
+                    ),
+                }
+            if ordinal and m.dish_choice and ordinal <= len(m.results):
+                self.resuming = True
+                self.selected_proposed_dish = True
+                return {
+                    "route": "merge",
+                    "intent": m.resume.model_copy(update={"ordinal": ordinal}),
+                }
         assent = self.text in policy.SEARCH_ASSENT
         if not m.pending and m.resume:
+            if (
+                m.search_offer
+                and m.resume == Intent(action="search")
+                and (
+                    assent
+                    or self.text
+                    in {"show similar dishes", "show similar", "search another dish"}
+                )
+            ):
+                m.preferences.query = None
+                if self.text == "search another dish":
+                    m.resume = None
+                    m.search_offer = False
+                    self.ask("Which dish would you like me to find?")
+                    return {"route": "render", "memory": m}
+                return {"route": "merge", "intent": m.resume}
             if (
                 m.search_offer
                 and m.resume.action == "search"
@@ -284,6 +357,8 @@ class Turn:
         m.resume = None
         m.search_offer = False
         m.offer_expires = None
+        m.dish_choice = False
+        m.source_choices = []
         m.intent, m.language = i.action, i.language
         try:
             prior_eta = m.preferences.eta
@@ -388,7 +463,7 @@ class Turn:
                             await actions.execute(self, m, i)
                         if (
                             i.language == "hinglish"
-                            and self.answer.response_type != "RECOMMENDATIONS"
+                            and self.answer.response_type == "CART_UPDATED"
                         ):
                             self.answer.message = "Theek hai. " + self.answer.message
                         if (
@@ -482,7 +557,7 @@ class Turn:
         m = state["memory"]
         if m.resume and m.offer_expires is None:
             m.offer_expires = datetime.now(UTC) + timedelta(minutes=10)
-        if m.resume and m.resume.eta:
+        if m.resume and (m.resume.eta or m.dish_choice or m.source_choices):
             m.proposal_cart, m.proposal_version = self.cart_id, self.version
         m.clarification = self.answer.clarification
         self.answer.pending_action = m.phase if m.pending else None

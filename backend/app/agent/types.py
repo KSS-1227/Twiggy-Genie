@@ -54,6 +54,7 @@ class Intent(Input):
     ordinal: int | None = Field(None, ge=1, le=50)
     faster: bool = False
     cheaper: bool = False
+    hotter: bool = False
     milder: bool = False
     same_restaurant: bool = False
     more: bool = False
@@ -86,6 +87,9 @@ class Memory(BaseModel):
     orders: list[dict] = []
     clarification: str | None = None
     resume: Intent | None = None
+    source_choices: list[str] = []
+    source_spice: str | None = None
+    dish_choice: bool = False
     search_offer: bool = False
     offer_expires: datetime | None = None
     proposal_cart: str | None = None

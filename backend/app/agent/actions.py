@@ -1,9 +1,15 @@
+from datetime import datetime
 from decimal import ROUND_DOWN, Decimal
+from difflib import get_close_matches
+from uuid import UUID
+
+from sqlalchemy import select
 
 from app.agent.checkout import summary
-from app.agent.policy import choose, compatible
+from app.agent.policy import cart_line, choose, compatible, name_key
 from app.agent.transport import ToolFailure, public
 from app.agent.types import Intent
+from app.models import Dish, Restaurant
 
 
 def filters(p):
@@ -30,6 +36,45 @@ def restaurant(m, i):
     )
 
 
+async def corrected_query(turn, query, rid):
+    stmt = (
+        select(Dish.name)
+        .join(Restaurant)
+        .where(Restaurant.retired_at.is_(None))
+        .distinct()
+    )
+    if rid:
+        stmt = stmt.where(Restaurant.id == UUID(str(rid)))
+    with turn.db.no_autoflush:
+        names = (await turn.db.scalars(stmt)).all()
+    keys = {name_key(name): name for name in sorted(names)}
+    needle = name_key(query)
+    if needle in keys:
+        return keys[needle] if keys[needle].casefold() != query.casefold() else None
+    close = get_close_matches(needle, keys, n=2, cutoff=0.84)
+    if not close and len(needle.split()) > 1:
+        by_words = {}
+        for key in keys:
+            by_words.setdefault(" ".join(sorted(key.split())), []).append(key)
+        groups = get_close_matches(
+            " ".join(sorted(needle.split())), by_words, n=2, cutoff=0.84
+        )
+        close = [key for group in groups for key in by_words[group]]
+    return keys[close[0]] if len(close) == 1 else None
+
+
+def offer_dishes(turn, m, i):
+    m.resume = i
+    m.dish_choice = True
+    recommend(turn, m)
+    options = (
+        "Reply 'Swap' or 'Keep original'."
+        if i.action == "replace" and len(m.results) == 1
+        else "Which dish should I use? Reply with a listed number or 'Cancel'."
+    )
+    turn.ask(turn.answer.message + "\n" + options)
+
+
 async def discover(turn, m, i, rid=None):
     p = m.preferences
     if i.more:
@@ -38,9 +83,22 @@ async def discover(turn, m, i, rid=None):
     if i.faster:
         args["sort_by"] = "fastest"
     if i.cheaper:
-        if not m.results:
+        source = next(
+            (
+                r
+                for r in (m.cart or {}).get("items", [])
+                if i.target and r["item_id"] == i.target
+            ),
+            None,
+        )
+        if not source and not m.results:
             return turn.ask("Which dish should I compare prices with?")
-        ceiling = min(Decimal(d["price"]) for d in m.results) - Decimal(".01")
+        reference = (
+            Decimal(source["unit_price"])
+            if source
+            else min(Decimal(d["price"]) for d in m.results)
+        )
+        ceiling = reference - Decimal(".01")
         if p.budget is not None:
             per_portion = (p.budget / max(p.quantity, 1)).quantize(
                 Decimal(".01"), rounding=ROUND_DOWN
@@ -79,6 +137,31 @@ async def discover(turn, m, i, rid=None):
             "get_menu", restaurant_id=rid, query=query, limit=3, offset=offset, **args
         )
         dishes = found["items"]
+    if (
+        not dishes
+        and query
+        and i.action in {"search", "add", "replace"}
+        and not offset
+        and not i.cheaper
+        and hasattr(turn, "db")
+    ):
+        corrected = await corrected_query(turn, query, rid)
+        if corrected:
+            tool = "get_menu" if rid else "search_restaurants"
+            scope = {"restaurant_id": rid} if rid else {}
+            found = await turn.tools.call(
+                tool, **scope, query=corrected, limit=3, offset=0, **args
+            )
+            dishes = (
+                found["items"]
+                if rid
+                else [r["recommended_dish"] for r in found["items"]]
+            )
+            if i.action in {"add", "replace"}:
+                m.results = [public(d) for d in dishes if compatible(d, p)]
+                if m.results:
+                    offer_dishes(turn, m, i)
+                    return None
     m.offset = offset
     m.menu_id = rid
     m.results = [public(d) for d in dishes if compatible(d, p)]
@@ -149,13 +232,16 @@ async def discover(turn, m, i, rid=None):
                     "or 'No' to keep your current limit."
                 )
         if not m.resume and not i.cheaper:
-            turn.say(
-                "RECOMMENDATIONS",
-                f"I found no eligible dishes within your {p.eta}-minute limit "
-                "at your saved location. Your limit remains unchanged."
+            message = (
+                f"I found no eligible dishes within your {p.eta}-minute limit at your saved location."
                 if p.eta
-                else "I found no matching dishes. Try a different cuisine or spice level.",
+                else "No eligible dish matched this search."
             )
+            if query:
+                m.resume = Intent(action="search")
+                m.search_offer = True
+                message += " Reply 'Show similar dishes' to broaden the dish search or 'Search another dish'."
+            turn.say("RECOMMENDATIONS", message)
         return None
     return m.results
 
@@ -216,29 +302,143 @@ def request_choice(turn, m, i, question):
     turn.ask(question)
 
 
+async def comparative_options(turn, m, i, cart, line, selected=None):
+    p = m.preferences
+    rid = cart["restaurant"]["restaurant_id"]
+    heat = await turn.db.scalar(
+        select(Dish.spice).where(Dish.id == UUID(line["dish_id"]))
+    )
+    m.source_spice = heat
+    levels = ("mild", "medium", "spicy")
+    quantity = i.quantity or line["quantity"]
+    criteria = filters(p)
+    other_prep = max(
+        (
+            r["preparation_minutes"]
+            for r in cart["items"]
+            if r["item_id"] != line["item_id"]
+        ),
+        default=0,
+    )
+    deadlines = [v for v in (p.eta, cart["max_eta_minutes"]) if v is not None]
+    if cart["deliver_by"]:
+        deadlines.append(
+            (datetime.fromisoformat(cart["deliver_by"]) - turn.arrived).total_seconds()
+            / 60
+        )
+    caps = (cart.get("active_budget"), p.budget)
+    budget = min((Decimal(str(v)) for v in caps if v is not None), default=None)
+    if budget is not None:
+        cap = (budget - Decimal(cart["total"]) + Decimal(line["line_total"])) / quantity
+        if cap < 0:
+            return turn.ask(
+                "The other items already exceed your budget. Which one should we change?"
+            )
+        criteria["max_price"] = str(cap.quantize(Decimal(".01"), rounding=ROUND_DOWN))
+    if i.milder or i.hotter:
+        criteria["spice_level"] = None
+    eligible = []
+    offset = 0
+    while True:
+        page = await turn.tools.call(
+            "get_menu", restaurant_id=rid, limit=50, offset=offset, **criteria
+        )
+        for d in page["items"]:
+            if d["dish_id"] == line["dish_id"] or not compatible(d, p):
+                continue
+            if selected and d["dish_id"] != selected:
+                continue
+            if i.milder or i.hotter:
+                if heat not in levels or d["spice"] not in levels:
+                    continue
+                delta = levels.index(d["spice"]) - levels.index(heat)
+                if (i.milder and delta >= 0) or (i.hotter and delta <= 0):
+                    continue
+            if i.cheaper and Decimal(d["price"]) >= Decimal(line["unit_price"]):
+                continue
+            if i.faster or deadlines:
+                travel = d["travel_minutes"]
+                if travel is None:
+                    continue
+                resulting_eta = max(other_prep, d["prep_minutes"]) + travel
+                if deadlines and resulting_eta > min(deadlines):
+                    continue
+                if (
+                    i.faster
+                    and resulting_eta
+                    >= max(other_prep, line["preparation_minutes"]) + travel
+                ):
+                    continue
+            eligible.append(public(d))
+        offset += len(page["items"])
+        if len(eligible) >= 3 or not page["items"] or offset >= page["total"]:
+            break
+    if selected:
+        return eligible[0] if eligible else None
+    m.results = eligible[:3]
+    m.resume = i.model_copy(
+        update={
+            "target": line["item_id"],
+            "quantity": quantity,
+            "query": None,
+            "ordinal": None,
+        }
+    )
+    m.dish_choice = True
+    if not m.results:
+        return turn.ask(
+            "No verified replacement meets that change and your current requirements. Your cart is unchanged. Reply 'Keep original' or 'Explore alternatives'."
+        )
+    turn.answer.recommendations = m.results
+    options = (
+        "Reply 'Swap' or 'Keep original'."
+        if len(m.results) == 1
+        else "Reply with a dish number or 'Keep original'."
+    )
+    choices = "\n".join(
+        f"{n}. {d['dish_name']} — ₹{d['price']}, {d['spice'] or 'unknown'} spice"
+        for n, d in enumerate(m.results, 1)
+    )
+    return turn.ask(
+        f"Replacement options for {line['dish_name']}:\n{choices}\n{options}"
+    )
+
+
 async def change(turn, m, i):
     action = i.action
     p = m.preferences
     cart = m.cart
-    if not cart and action != "add":
+    if action == "replace" or (
+        not cart and (action != "add" or getattr(turn, "cart_id", None))
+    ):
         cart = await cart_view(turn, m)
+        if (
+            action == "replace"
+            and turn.selected_proposed_dish
+            and cart["version"] != m.proposal_version
+        ):
+            return turn.ask(
+                "Your cart changed after those options were shown. Which item would you like to replace?"
+            )
     rows = cart["items"] if cart else []
     line = None
     if action not in ("add", "clear"):
         term = i.target or (i.query if action != "replace" else None)
-        if "previous" in turn.text or "last item" in turn.text:
-            line = next((r for r in rows if r["item_id"] == m.last_item), None)
-        else:
-            line = choose(
-                rows, None if action == "replace" and i.target else i.ordinal, term
-            )
+        line = cart_line(
+            rows,
+            term,
+            None if action == "replace" and i.target else i.ordinal,
+            m.last_item,
+        )
         if not line:
+            m.source_choices = [r["item_id"] for r in rows]
             turn.answer.cart = cart
             return request_choice(
                 turn,
                 m,
                 i,
-                "Which cart item do you mean?"
+                "Which cart item do you mean? "
+                + ", ".join(f"{idx}. {r['dish_name']}" for idx, r in enumerate(rows, 1))
                 if rows
                 else "Your cart is empty. What would you like to find?",
             )
@@ -251,6 +451,11 @@ async def change(turn, m, i):
         rid = (
             cart["restaurant"]["restaurant_id"] if cart and cart["restaurant"] else None
         )
+        comparative = action == "replace" and (
+            i.milder or i.hotter or i.cheaper or i.faster
+        )
+        if comparative and not turn.selected_proposed_dish:
+            return await comparative_options(turn, m, i, cart, line)
         dish = choose(candidates, i.ordinal, i.query)
         if i.ordinal and not dish:
             return request_choice(
@@ -266,13 +471,26 @@ async def change(turn, m, i):
             candidates = await discover(turn, m, i, rid)
             if not candidates:
                 return
-            dish = choose(candidates, term=i.query) or choose(candidates)
+            dish = choose(candidates, term=i.query) if i.query else choose(candidates)
         if not dish:
-            recommend(turn, m)
-            return request_choice(turn, m, i, "Which listed dish should I use?")
+            return offer_dishes(turn, m, i)
+        if comparative and not await comparative_options(
+            turn, m, i, cart, line, dish["dish_id"]
+        ):
+            return turn.ask(
+                "That replacement no longer meets your requirements. Your cart is unchanged."
+            )
         if not compatible(dish, p):
             raise ToolFailure("DIET_CONFLICT")
-        if p.spice and dish["spice"] != p.spice:
+        if (
+            p.spice
+            and dish["spice"] != p.spice
+            and not (
+                action == "replace"
+                and (i.milder or i.hotter)
+                and turn.selected_proposed_dish
+            )
+        ):
             return turn.ask(
                 "That dish doesn’t match your spice preference. Should I look for another?"
             )
@@ -313,7 +531,10 @@ async def change(turn, m, i):
         if err.code != "BUDGET_EXCEEDED" or name != "update_cart_item":
             raise
         m.resume = Intent(
-            action="search", cheaper=bool(m.results), target=line["item_id"]
+            action="search",
+            cheaper=True,
+            target=line["item_id"],
+            quantity=args["quantity"],
         )
         m.search_offer = True
         amount = err.details["amount_exceeded"]

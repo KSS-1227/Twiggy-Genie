@@ -109,6 +109,7 @@ export function CartPanel({
                       <strong className="block truncate text-sm font-bold text-[#1e1916]">
                         {line.dish_name}
                       </strong>
+                      {line.allocations?.map(a => <small key={a.participant} className="block">{a.participant} · {a.diet} × {a.quantity}</small>)}
                       <span className="tabular text-xs font-bold text-[#4a423d]">
                         {money(line.line_total)}
                       </span>
@@ -120,7 +121,7 @@ export function CartPanel({
                       <button
                         type="button"
                         aria-label="Decrease quantity"
-                        disabled={busy || line.quantity - 1 < 1}
+                        disabled={busy || !!line.allocations?.length || line.quantity - 1 < 1}
                         onClick={() => onUpdateQty(line.item_id, line.quantity - 1)}
                         className="min-h-[30px] rounded-lg px-2 py-1 text-[#3f3732] hover:bg-white"
                       >
@@ -132,7 +133,7 @@ export function CartPanel({
                       <button
                         type="button"
                         aria-label="Increase quantity"
-                        disabled={busy}
+                        disabled={busy || !!line.allocations?.length}
                         onClick={() => onUpdateQty(line.item_id, line.quantity + 1)}
                         className="min-h-[30px] rounded-lg px-2 py-1 text-[#3f3732] hover:bg-white"
                       >
@@ -142,7 +143,7 @@ export function CartPanel({
 
                     <button
                       type="button"
-                      disabled={busy}
+                      disabled={busy || !!line.allocations?.length}
                       aria-label="Remove dish"
                       onClick={() => onRemove(line.item_id)}
                       className="min-h-[32px] rounded-lg px-2 py-1 text-[#756a62] hover:bg-[#fef2f2] hover:text-[#b91c1c]"

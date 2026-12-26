@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import {
   ArrowRight,
   Check,
@@ -28,7 +28,10 @@ type Group = {
   closed: boolean;
   host: boolean;
   total_paise: number;
+  restaurant?: {id: string; name: string} | null;
   participants: {
+    label: string;
+    diet: string | null;
     own: boolean;
     host: boolean;
     items: Item[];
@@ -36,9 +39,10 @@ type Group = {
   }[];
 };
 
-export function GroupOrdering({ transferred }: { transferred: () => void }) {
+export function GroupOrdering({ transferred, checkout }: { transferred: () => Promise<void>; checkout: () => void }) {
   const [id, select] = useState("");
   const [token, setToken] = useState("");
+  const [attempt, retryJoin] = useState(0);
   const [group, setGroup] = useState<Group>();
   const [link, setLink] = useState("");
   const [copied, setCopied] = useState(false);
@@ -46,16 +50,27 @@ export function GroupOrdering({ transferred }: { transferred: () => void }) {
   const [busy, setBusy] = useState(false);
   const [browse, setBrowse] = useState(false);
   const [approval, setApproval] = useState<Group>();
+  const submitting = useRef(false);
   const path = "groups/" + id;
 
   useEffect(() => {
-    const t = setTimeout(() => {
-      select(localStorage.getItem("twiggy-group") || "");
-      setToken(
-        new URLSearchParams(location.hash.slice(1)).get("group-invite") || "",
-      );
-    }, 0);
-    return () => clearTimeout(t);
+    const readInvitation = () => {
+      const invite = new URLSearchParams(location.hash.slice(1)).get("group-invite");
+      setToken(invite || "");
+      setGroup(undefined);
+      setApproval(undefined);
+      setBrowse(false);
+      setLink("");
+      setError("");
+      // An invitation takes precedence over a previously visited basket.
+      select(invite ? "" : sessionStorage.getItem("twiggy-group") ?? localStorage.getItem("twiggy-group") ?? "");
+    };
+    const t = setTimeout(readInvitation, 0);
+    window.addEventListener("hashchange", readInvitation);
+    return () => {
+      clearTimeout(t);
+      window.removeEventListener("hashchange", readInvitation);
+    };
   }, []);
 
   useEffect(() => {
@@ -63,11 +78,12 @@ export function GroupOrdering({ transferred }: { transferred: () => void }) {
     const control = new AbortController();
     const refresh = () =>
       api<Group>(path, "GET", undefined, control.signal)
-        .then((next) =>
+        .then((next) => {
+          if (control.signal.aborted) return;
           setGroup((prev) =>
             prev?.id === next.id && prev.version > next.version ? prev : next,
-          ),
-        )
+          );
+        })
         .catch(() => {
           if (!control.signal.aborted)
             setError("Could not refresh the group cart.");
@@ -96,10 +112,35 @@ export function GroupOrdering({ transferred }: { transferred: () => void }) {
     setGroup(undefined);
     setApproval(undefined);
     setLink("");
+    setToken("");
+    setBrowse(false);
     select(next);
+    sessionStorage.setItem("twiggy-group", next);
     localStorage.setItem("twiggy-group", next);
     history.replaceState(null, "", location.pathname + location.search);
   }
+
+  useEffect(() => {
+    if (!token) return;
+    const control = new AbortController();
+    setBusy(true);
+    setError("");
+    api<{ id: string }>("groups/join", "POST", { token }, control.signal)
+      .then(({ id }) => {
+        if (!control.signal.aborted) open(id);
+      })
+      .catch((err) => {
+        if (!control.signal.aborted)
+          setError(err instanceof Error ? err.message : "Could not join the group.");
+      })
+      .finally(() => {
+        if (!control.signal.aborted) setBusy(false);
+      });
+    return () => {
+      control.abort();
+      setBusy(false);
+    };
+  }, [token, attempt]);
 
   function quantity(dish: string, count: number) {
     if (!group || busy) return;
@@ -139,43 +180,28 @@ export function GroupOrdering({ transferred }: { transferred: () => void }) {
           >
             <Users size={16} /> Start a group
           </button>
-          {token && (
+          {token && error && (
             <button
               type="button"
               disabled={busy}
-              onClick={() =>
-                action(async () => {
-                  open(
-                    (
-                      await api<{ id: string }>("groups/join", "POST", {
-                        token,
-                      })
-                    ).id,
-                  );
-                  setToken("");
-                })
-              }
+              onClick={() => retryJoin((value) => value + 1)}
               className="border border-[#c94210] bg-[#fdf0e8] px-4 text-[#9e3009]"
             >
-              <UserPlus size={16} /> Join invited group
+              <UserPlus size={16} /> Retry joining
             </button>
           )}
         </div>
       </div>
 
-      {token && !group && (
+      {token && !group && !error && (
         <div className="rounded-2xl border border-[#f2cab6] bg-[#fdf0e8] p-5">
           <h2 className="text-base font-extrabold text-[#1e1916]">
-            You have a shared cart invitation
+            Joining your group…
           </h2>
-          <p className="mt-1 text-sm text-[#5b514a]">
-            Tap &ldquo;Join invited group&rdquo; above to add your dishes from
-            the same restaurant.
-          </p>
         </div>
       )}
 
-      {error && (
+      {error && !approval && (
         <p
           role="alert"
           className="rounded-xl border border-[#f5c2c7] bg-[#fef2f2] p-3.5 text-sm font-medium text-[#991b1b]"
@@ -202,9 +228,13 @@ export function GroupOrdering({ transferred }: { transferred: () => void }) {
 
       {group && (
         <div className="space-y-4">
+          <h2 className="text-xl font-extrabold">{group.restaurant?.name || "Choose a restaurant to start"}</h2>
           {group.closed ? (
             <div className="rounded-2xl border border-[#bbf7d0] bg-[#f0fdf4] p-4 text-sm font-semibold text-[#166534]">
-              This cart was transferred for checkout.
+              {group.participants.some((person) => person.items.length)
+                ? "This cart was transferred for checkout."
+                : "This group has ended."}
+              {group.host && group.total_paise > 0 && <button type="button" className="primary ml-3 px-3" onClick={checkout}>Proceed to checkout</button>}
             </div>
           ) : (
             group.host && (
@@ -294,7 +324,8 @@ export function GroupOrdering({ transferred }: { transferred: () => void }) {
                       {person.own ? "Y" : person.host ? "H" : "G"}
                     </span>
                     <h2 className="text-sm font-extrabold text-[#1e1916]">
-                      {person.own ? "Your items" : person.host ? "Host" : "Guest"}
+                      {person.own ? "Your items" : person.label}
+                      <small className="ml-2">{person.own ? person.label + " · " : ""}{person.diet}</small>
                     </h2>
                   </div>
                   <div className="flex items-center gap-2">
@@ -342,7 +373,7 @@ export function GroupOrdering({ transferred }: { transferred: () => void }) {
                         <div className="min-w-0 flex-1">
                           <p className="truncate text-sm font-semibold text-[#1e1916]">
                             {item.quantity} × {item.name}
-                          </p>
+                          </p><small>{group.restaurant?.name}</small>
                         </div>
                         <span className="tabular text-sm font-bold text-[#1e1916]">
                           {money(item.subtotal_paise / 100)}
@@ -452,6 +483,8 @@ export function GroupOrdering({ transferred }: { transferred: () => void }) {
                 your empty personal cart? Checkout requires separate
                 confirmation.
               </p>
+              {error && <p role="alert" className="text-red-800">{error}</p>}
+              {group.version !== approval.version && <button type="button" onClick={() => setApproval(group)}>Basket changed. Review updated total</button>}
               <div className="mt-4 flex flex-wrap gap-2">
                 <button
                   type="button"
@@ -471,16 +504,22 @@ export function GroupOrdering({ transferred }: { transferred: () => void }) {
                   }
                   onClick={() =>
                     action(async () => {
-                      await api(path + "/transfer", "POST", {
+                      if (submitting.current) return;
+                      submitting.current = true;
+                      try {
+                      const result = await api<Group>(path + "/transfer", "POST", {
                         approved: true,
                         version: approval.version,
                         total_paise: approval.total_paise,
                       });
-                      transferred();
+                      setGroup(result);
+                      setApproval(undefined);
+                      await transferred();
+                      } finally {submitting.current = false;}
                     })
                   }
                 >
-                  Approve transfer
+                  {busy ? "Transferring…" : "Approve transfer"}
                 </button>
               </div>
             </div>
@@ -489,6 +528,8 @@ export function GroupOrdering({ transferred }: { transferred: () => void }) {
           {browse && !group.closed && (
             <div className="rounded-2xl border border-[#e7ddd0] bg-[#faf6f0] p-4">
               <Explore
+                key={group.restaurant?.id || "all"}
+                restaurant={group.restaurant || undefined}
                 add={(dish) => {
                   const item = group.participants
                     .find((person) => person.own)

@@ -16,6 +16,7 @@ class Settings(BaseSettings):
     host: str = "127.0.0.1"
     port: int = Field(8000, ge=1, le=65535)
     delivery_speed_kmph: float = Field(24, ge=1, le=150)
+    ignore_opening_hours: bool = False
     cart_quantity_limit: int = Field(20, ge=1, le=1000)
     confirmation_ttl_seconds: int = Field(300, ge=1, le=86400)
     order_transition_seconds: tuple[int, int, int, int] = (15, 35, 70, 120)

@@ -69,7 +69,7 @@ async def preview(turn, m):
     }
     eta = data["estimated_delivery_minutes"]
     delivery = f" Estimated delivery in {eta} minutes." if eta is not None else ""
-    turn.say("ORDER_PREVIEW", f"{summary(data)}.{delivery} Place this order?")
+    turn.say("ORDER_PREVIEW", f"{summary(data)}.{delivery} Reply 'Confirm order' or 'Cancel'.")
 
 
 async def approve(turn, m):

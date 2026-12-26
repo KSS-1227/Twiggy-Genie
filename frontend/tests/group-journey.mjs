@@ -43,7 +43,6 @@ try {
     .getByRole("textbox", { name: "Invitation link" })
     .inputValue();
   await mobile.goto(invite);
-  await mobile.getByRole("button", { name: "Join invited group" }).click();
   await mobile.getByText("Your items", { exact: true }).waitFor();
   await desktop.getByText("Guest", { exact: true }).waitFor();
   assert.equal(

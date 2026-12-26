@@ -35,7 +35,9 @@ def travel_minutes(distance_km: float, speed_kmph: float) -> int:
     return math.ceil(distance_km / speed_kmph * 60)
 
 
-def is_open(available: bool, hours: dict | None, now: datetime) -> bool:
+def is_open(
+    available: bool, hours: dict | None, now: datetime, *, ignore_hours: bool = False
+) -> bool:
     if not available or not hours:
         return available
     try:
@@ -45,6 +47,8 @@ def is_open(available: bool, hours: dict | None, now: datetime) -> bool:
         return False
     if start.tzinfo or end.tzinfo or start == end:
         return False
+    if ignore_hours:
+        return True
     current = now.astimezone(IST).time()
     if start < end:
         return start <= current < end

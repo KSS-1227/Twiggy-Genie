@@ -1,4 +1,4 @@
-from dataclasses import dataclass, replace
+from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal
 from uuid import UUID
@@ -10,6 +10,8 @@ from app.schemas.cart import CartView, Constraints, Issue, Line, RestaurantInfo
 from app.services.delivery import Location, haversine, is_open, travel_minutes
 
 MESSAGES = {
+    "GROUP_CART_LOCKED": "This transferred basket is reserved for group checkout. Clear it before adding personal items.",
+    "GROUP_ASSIGNMENT_CHANGED": "Group allocations no longer match this cart. Clear it and start a new group.",
     "DIET_CONFLICT": "Choose a dish compatible with your dietary profile.",
     "ALLERGEN_CONFLICT": "This dish contains an excluded allergen.",
     "ALLERGEN_DATA_UNKNOWN": "Allergen information is incomplete. Choose a different dish.",
@@ -45,6 +47,8 @@ class CartError(Exception):
             message = eta_message(
                 details["estimated_delivery_minutes"], details["eta_limit_minutes"]
             )
+        if details.get("participant"):
+            message = f"{details['participant']} · {details.get('dish_name') or 'group items'}: {message}"
         super().__init__(message)
 
 
@@ -127,6 +131,8 @@ class Basket:
     now: datetime
     speed: float
     quantity_limit: int
+    ignore_opening_hours: bool = False
+    allocations: dict = field(default_factory=dict)
 
     def total(self, selections):
         return sum(
@@ -147,7 +153,9 @@ class Basket:
         lines = []
         if selections:
             r = self.products[next(iter(selections))].restaurant
-            opened = r.retired_at is None and is_open(r.available, r.hours, self.now)
+            opened = r.retired_at is None and is_open(
+                r.available, r.hours, self.now, ignore_hours=self.ignore_opening_hours
+            )
             restaurant = RestaurantInfo(
                 restaurant_id=r.id, name=r.name, city=r.city, available=opened
             )
@@ -171,6 +179,7 @@ class Basket:
                 lines.append(
                     Line(
                         item_id=selected.item_id,
+                        allocations=self.allocations.get(did, []),
                         dish_id=d.id,
                         dish_name=d.name,
                         quantity=selected.quantity,

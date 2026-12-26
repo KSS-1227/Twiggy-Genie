@@ -6,7 +6,14 @@ import sqlalchemy as sa
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.money import to_paise, to_rupees
-from app.models import Address, Order, OrderConfirmation, OrderItem, OrderStatusHistory
+from app.models import (
+    Address,
+    GroupCart,
+    Order,
+    OrderConfirmation,
+    OrderItem,
+    OrderStatusHistory,
+)
 from app.schemas.identity import Principal
 from app.schemas.orders import (
     Acknowledged,
@@ -15,7 +22,12 @@ from app.schemas.orders import (
     Preview,
     ValidationSummary,
 )
-from app.services.cart import load_basket, lock_cart, revoke_confirmations
+from app.services.cart import (
+    checkout_basket,
+    lock_cart,
+    participant_labels,
+    revoke_confirmations,
+)
 from app.services.cart_rules import CartError, Limits, Selection
 from app.services.identity import digest
 from app.services.orders import OrderError, detail
@@ -54,7 +66,7 @@ async def destination(db, user, basket):
 async def verify_cart(db, user, cart, rows, settings, clock, confirmation=None):
     if not rows:
         raise OrderError("EMPTY_CART" if not confirmation else "CART_CHANGED")
-    basket = await load_basket(db, user.user_id, set(rows), settings, clock())
+    basket = await checkout_basket(db, user.user_id, cart, rows, settings, clock())
     target = await destination(db, user, basket)
     basket.now = clock()
     chosen = {k: Selection(row.id, row.quantity) for k, row in rows.items()}
@@ -71,8 +83,23 @@ async def verify_cart(db, user, cart, rows, settings, clock, confirmation=None):
         },
         "prices": {str(k): v.dish.price_paise for k, v in basket.products.items()},
     }
+    if not cart.source_group_id:
+        # Keep confirmations issued before group allocations were introduced valid.
+        for line in snapshot["cart"]["items"]:
+            line.pop("allocations", None)
     if confirmation:
         previous = confirmation.preview_snapshot
+        if previous and not cart.source_group_id:
+            previous = {
+                **previous,
+                "cart": {
+                    **previous["cart"],
+                    "items": [
+                        {k: v for k, v in line.items() if k != "allocations"}
+                        for line in previous["cart"]["items"]
+                    ],
+                },
+            }
         if not previous:
             raise OrderError("INVALID_CONFIRMATION")
         if previous["prices"] != snapshot["prices"] or view.total != to_rupees(
@@ -242,6 +269,10 @@ async def place(
         created_at=now,
         updated_at=now,
     )
+    owners = {}
+    if cart.source_group_id:
+        group = await db.get(GroupCart, cart.source_group_id)
+        owners = {label: uid for uid, label in participant_labels(group).items()}
     order.items = [
         OrderItem(
             dish_id=line.dish_id,
@@ -250,6 +281,17 @@ async def place(
             quantity=line.quantity,
             line_total_paise=to_paise(line.line_total),
             diet_snapshot={
+                **(
+                    {
+                        "source_group_id": str(cart.source_group_id),
+                        "allocations": [
+                            {**a.model_dump(), "participant_id": owners[a.participant]}
+                            for a in line.allocations
+                        ],
+                    }
+                    if line.allocations
+                    else {}
+                ),
                 "diet": line.diet,
                 "jain": line.jain,
                 "allergens": line.allergens,

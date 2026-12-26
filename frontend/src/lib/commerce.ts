@@ -51,6 +51,7 @@ export type Cart = {
     dish_name: string;
     quantity: number;
     line_total: string;
+    allocations?: {participant: string; diet: string | null; quantity: number}[];
   }[];
   restaurant?: { name: string };
   total: string;

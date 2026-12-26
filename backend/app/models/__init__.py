@@ -158,6 +158,7 @@ class Dish(Catalogue):
 
 class Cart(Mutable):
     __tablename__ = "carts"
+    source_group_id: Mapped[UUID | None] = ref("group_carts", unique=True)
     budget_paise: Mapped[int | None] = amount("budget_paise")
     max_eta_minutes: Mapped[int | None] = col(
         sa.CheckConstraint("max_eta_minutes BETWEEN 1 AND 1440")

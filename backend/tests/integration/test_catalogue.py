@@ -91,6 +91,25 @@ async def get(client, path=ROOT, **params):
     return response.json()
 
 
+@pytest.mark.parametrize(
+    "query, expected",
+    [
+        ("tikka paneer", "Paneer Tikka"),
+        ("rice jain", "Jain Rice"),
+        ("roll peanut", None),
+        ("curry fish", None),
+        ("tikka noodles", None),
+    ],
+)
+async def test_reordered_dish_names(catalogue, query, expected):
+    client, rid, _, _ = catalogue
+    search = await get(client, q=query)
+    menu = await get(client, f"{ROOT}/{rid}/menu", q=query)
+    names = [expected] if expected else []
+    assert [r["recommended_dish"]["dish_name"] for r in search["items"]] == names
+    assert [d["dish_name"] for d in menu["items"]] == names
+
+
 async def test_realistic_spicy_delivery(catalogue, db):
     client, rid, did, _ = catalogue
     filters = {"spice": " SPICY ", "max_eta_minutes": 30, "diet": "nonveg"}

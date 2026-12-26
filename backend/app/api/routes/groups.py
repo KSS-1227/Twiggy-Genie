@@ -4,10 +4,16 @@ from uuid import UUID, uuid4
 
 import sqlalchemy as sa
 from fastapi import APIRouter, Request
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, ConfigDict, Field
 
-from app.models import Cart, Dish, GroupCart, User
-from app.services.cart import load_basket, lock_cart, save
+from app.models import Cart, Dish, GroupCart, Profile, Restaurant
+from app.services.cart import (
+    checkout_basket,
+    load_basket,
+    lock_cart,
+    participant_labels,
+    save,
+)
 from app.services.cart_rules import CartError, Limits, Selection, money
 from app.services.checkout import verify_cart
 from app.services.delivery import clock
@@ -27,11 +33,13 @@ class Invitation(BaseModel):
 
 
 class Quantity(BaseModel):
+    model_config = ConfigDict(extra="forbid")
     quantity: int = Field(ge=0, strict=True)
     version: int = Field(ge=0, strict=True)
 
 
 class Transfer(BaseModel):
+    model_config = ConfigDict(extra="forbid")
     approved: bool
     version: int = Field(ge=0, strict=True)
     total_paise: int = Field(ge=0, strict=True)
@@ -107,6 +115,21 @@ async def snapshot(db, group, uid):
     dishes = {
         str(d.id): d for d in await db.scalars(sa.select(Dish).where(Dish.id.in_(ids)))
     }
+    restaurant = (
+        await db.get(Restaurant, next(iter(dishes.values())).restaurant_id)
+        if dishes
+        else None
+    )
+    diets = dict(
+        (
+            await db.execute(
+                sa.select(Profile.user_id, Profile.diet).where(
+                    Profile.user_id.in_([UUID(u) for u in group.members])
+                )
+            )
+        ).all()
+    )
+    labels = participant_labels(group)
     participants = []
     for member, lines in group.members.items():
         items = [
@@ -121,6 +144,8 @@ async def snapshot(db, group, uid):
         ]
         participants.append(
             {
+                "label": labels[member],
+                "diet": diets.get(UUID(member)),
                 "own": member == str(uid),
                 "host": member == str(group.host_id),
                 "items": items,
@@ -132,6 +157,9 @@ async def snapshot(db, group, uid):
         "version": group.version,
         "closed": group.closed,
         "host": uid == group.host_id,
+        "restaurant": {"id": restaurant.id, "name": restaurant.name}
+        if restaurant
+        else None,
         "participants": participants,
         "total_paise": sum(p["subtotal_paise"] for p in participants),
     }
@@ -142,14 +170,22 @@ async def view(group_id: UUID, user: Current, db: DB):
     return await snapshot(db, await group_for(db, group_id, user.user_id), user.user_id)
 
 
-async def validate(db, uid, lines, settings, cart, limits):
+async def validate(db, uid, lines, settings, cart, limits, participant):
     basket = await load_basket(db, uid, set(lines), settings, clock())
     if basket.products.keys() != lines.keys():
         raise CartError("DISH_UNAVAILABLE", 404)
     result = basket.evaluate(cart, lines, limits)
     if result.validation_issues:
         issue = result.validation_issues[0]
-        raise CartError(issue.code, dish_id=issue.dish_id)
+        raise CartError(
+            issue.code,
+            participant=participant,
+            dish_name=", ".join(
+                r.dish_name
+                for r in result.items
+                if not issue.dish_id or issue.dish_id == r.dish_id
+            ),
+        )
     return result
 
 
@@ -182,7 +218,11 @@ async def quantity(
             sa.select(Dish.restaurant_id).where(Dish.id.in_(ids)).distinct()
         )
         if len(restaurants.all()) > 1:
-            raise CartError("RESTAURANT_MISMATCH")
+            current = await snapshot(db, group, user.user_id)
+            raise GroupError(
+                409,
+                f"This group is ordering from {current['restaurant']['name']}. Please select dishes from this restaurant.",
+            )
         await validate(
             db,
             user.user_id,
@@ -190,6 +230,7 @@ async def quantity(
             request.app.state.settings,
             Cart(version=0),
             Limits(None, None, None),
+            participant_labels(group)[uid],
         )
     else:
         del lines[did]
@@ -241,35 +282,29 @@ async def transfer(
         raise GroupError(409, "Finish or clear your personal cart before transferring.")
     settings = request.app.state.settings
     combined = {}
-    for member, lines in group.members.items():
+    for lines in group.members.values():
         if not lines:
             continue
-        uid = UUID(member)
-        if not await db.scalar(sa.select(User.id).where(User.id == uid, User.active)):
-            raise CartError("INACTIVE_USER", 403)
-        await validate(
-            db,
-            uid,
-            selections(lines),
-            settings,
-            Cart(version=0),
-            Limits(None, None, None),
-        )
         for did, qty in lines.items():
             combined[did] = combined.get(did, 0) + qty
     if not combined:
         raise GroupError(409, "The group cart is empty.")
     limits = Limits(cart.budget_paise, cart.max_eta_minutes, cart.deliver_by)
     proposed = selections(combined)
-    result = await validate(db, user.user_id, proposed, settings, cart, limits)
+    cart.source_group_id = group.id
+    group.closed = True
+    basket = await checkout_basket(db, user.user_id, cart, proposed, settings, clock())
+    result = basket.evaluate(cart, proposed, limits)
+    if result.validation_issues:
+        raise CartError(result.validation_issues[0].code)
     if result.total != money(payload.total_paise):
         raise GroupError(409, "The total changed. Review the latest group cart.")
     await save(db, cart, existing, proposed, limits, result)
     await db.flush()
     _, rows = await lock_cart(db, user)
     await verify_cart(db, user, cart, rows, settings, clock)
-    group.closed = True
     group.invite_digest = None
     group.version += 1
+    result = await snapshot(db, group, user.user_id)
     await db.commit()
-    return {"transferred": True}
+    return result

@@ -23,3 +23,12 @@ def test_overnight_in_india(hour, opened):
     assert not is_open(False, hours, instant)
     assert not is_open(True, {"open": "invalid"}, instant)
     assert is_open(True, None, instant)
+
+
+def test_testing_override_only_skips_schedule():
+    instant = datetime(2026, 1, 1, 5, tzinfo=IST)
+    hours = {"open": "10:00", "close": "23:00"}
+    assert not is_open(True, hours, instant)
+    assert is_open(True, hours, instant, ignore_hours=True)
+    assert not is_open(False, hours, instant, ignore_hours=True)
+    assert not is_open(True, {"open": "invalid"}, instant, ignore_hours=True)

@@ -14,6 +14,7 @@ from app.models import (
     CartItem,
     CartRequest,
     Dish,
+    GroupCart,
     OrderConfirmation,
     Profile,
     Restaurant,
@@ -85,7 +86,65 @@ async def load_basket(db, uid, ids, settings, now):
         now,
         settings.delivery_speed_kmph,
         settings.cart_quantity_limit,
+        ignore_opening_hours=settings.ignore_opening_hours,
     )
+
+
+def participant_labels(group):
+    guests = sorted(uid for uid in group.members if uid != str(group.host_id))
+    return {
+        str(group.host_id): "Host",
+        **{uid: f"Guest {n}" for n, uid in enumerate(guests, 1)},
+    }
+
+
+async def checkout_basket(db, uid, cart, lines, settings, now):
+    basket = await load_basket(db, uid, set(lines), settings, now)
+    if cart.source_group_id is None:
+        return basket
+    group = await db.get(GroupCart, cart.source_group_id)
+    if not group or group.host_id != uid or not group.closed:
+        raise CartError("GROUP_ASSIGNMENT_CHANGED")
+    totals = {}
+    labels = participant_labels(group)
+    for member, owned in sorted(group.members.items()):
+        if not owned:
+            continue
+        member_id = UUID(member)
+        participant = labels[member]
+        if not await db.scalar(
+            sa.select(User.id)
+            .where(User.id == member_id, User.active)
+            .with_for_update(read=True)
+        ):
+            raise CartError("INACTIVE_USER", participant=participant)
+        selections = {UUID(d): Selection(UUID(d), q) for d, q in owned.items()}
+        personal = await load_basket(db, member_id, set(selections), settings, now)
+        if personal.products.keys() != selections.keys():
+            raise CartError("DISH_UNAVAILABLE", participant=participant)
+        check = personal.evaluate(Cart(version=0), selections, Limits(None, None, None))
+        if check.validation_issues:
+            issue = check.validation_issues[0]
+            names = ", ".join(
+                line.dish_name
+                for line in check.items
+                if not issue.dish_id or line.dish_id == issue.dish_id
+            )
+            raise CartError(issue.code, participant=participant, dish_name=names)
+        for did, selection in selections.items():
+            totals[did] = totals.get(did, 0) + selection.quantity
+            basket.allocations.setdefault(did, []).append(
+                {
+                    "participant": participant,
+                    "diet": personal.profile.diet,
+                    "quantity": selection.quantity,
+                }
+            )
+            # Use the product validated for this allocation; keep the host's delivery and spending limits.
+            basket.products[did] = personal.products[did]
+    if totals != {did: line.quantity for did, line in lines.items()}:
+        raise CartError("GROUP_ASSIGNMENT_CHANGED")
+    return basket
 
 
 async def retry_record(db, uid, key_value, action, item_id, cmd):
@@ -369,7 +428,7 @@ async def cart_operation(
         current = {did: Selection(row.id, row.quantity) for did, row in rows.items()}
         limits = Limits(cart.budget_paise, cart.max_eta_minutes, cart.deliver_by)
         if replay or action == "view":
-            basket = await load_basket(db, uid, set(current), settings, now)
+            basket = await checkout_basket(db, uid, cart, current, settings, now)
             return basket.evaluate(cart, current, limits)
         if action == "update_constraints":
             if not isinstance(cmd, Constraints):
@@ -379,7 +438,7 @@ async def cart_operation(
                 and cmd.expected_version is None
             ):
                 raise CartError("CART_VERSION_CONFLICT", current_version=cart.version)
-            basket = await load_basket(db, uid, set(current), settings, now)
+            basket = await checkout_basket(db, uid, cart, current, settings, now)
             new_limits = limits.change(cmd, basket.profile, edit_eta=True)
             if new_limits != limits:
                 view = basket.evaluate(cart, current, new_limits)
@@ -389,6 +448,10 @@ async def cart_operation(
             if record:
                 db.add(record)
             return view
+        if cart.source_group_id:
+            if action != "clear":
+                raise CartError("GROUP_CART_LOCKED")
+            cart.source_group_id = None
         proposed, target, quantity = propose(action, cmd, current, item_id)
         basket = await load_basket(
             db, uid, current.keys() | proposed.keys(), settings, now

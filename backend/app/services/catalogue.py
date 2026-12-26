@@ -1,3 +1,4 @@
+import re
 from datetime import datetime
 from math import ceil
 from uuid import UUID
@@ -32,6 +33,17 @@ from app.services.policy import FoodPolicy, Spending
 
 def contains(field, term):
     return sa.func.lower(field).contains(term, autoescape=True)
+
+
+def dish_name_match(term):
+    phrase = contains(D.name, term)
+    words = set(re.findall(r"[^\W_]+", term))
+    if len(words) < 2:
+        return phrase
+    return sa.or_(
+        phrase,
+        sa.and_(*(D.name.op("~*")(rf"\m{word}\M") for word in sorted(words))),
+    )
 
 
 def cuisine_match(term):
@@ -118,7 +130,7 @@ async def context(db, uid, q, settings, now, rid):
     for r in rows:
         if rid and r.id != rid:
             continue
-        opened = is_open(r.available, r.hours, now)
+        opened = is_open(r.available, r.hours, now, ignore_hours=settings.ignore_opening_hours)
         if q.available is not None and opened != q.available:
             continue
         distance = travel = None
@@ -186,12 +198,12 @@ def candidates(q, policy, spending, trips, did):
         stmt = stmt.where(D.id == did)
     if q.q:
         stmt = stmt.where(
-            sa.or_(contains(R.name, q.q), contains(D.name, q.q), cuisine_match(q.q))
+            sa.or_(contains(R.name, q.q), dish_name_match(q.q), cuisine_match(q.q))
         )
     if q.restaurant_name:
         stmt = stmt.where(contains(R.name, q.restaurant_name))
     if q.dish_name:
-        stmt = stmt.where(contains(D.name, q.dish_name))
+        stmt = stmt.where(dish_name_match(q.dish_name))
     if q.min_rating is not None:
         stmt = stmt.where(R.rating >= q.min_rating)
     if q.min_price is not None:

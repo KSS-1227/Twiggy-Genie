@@ -35,10 +35,12 @@ type RestaurantRow = {
 
 export function Explore({
   add,
+  restaurant,
   initialQuery = "",
   initialCuisine = "",
 }: {
   add: (d: Dish) => void;
+  restaurant?: {id: string; name: string};
   initialQuery?: string;
   initialCuisine?: string;
 }) {
@@ -47,8 +49,8 @@ export function Explore({
     ...(initialCuisine ? { cuisine: initialCuisine } : {}),
   }));
   const [page, P] = useState(1);
-  const [rid, R] = useState("");
-  const [selectedRestaurant, setSelectedRestaurant] = useState<string>("");
+  const [rid, R] = useState(restaurant?.id || "");
+  const [selectedRestaurant, setSelectedRestaurant] = useState<string>(restaurant?.name || "");
   const [restaurants, setRestaurants] = useState<RestaurantRow[]>([]);
   const [dishes, setDishes] = useState<ExtendedDish[]>([]);
   const [total, T] = useState(0);
@@ -107,7 +109,7 @@ export function Explore({
     <section className="mx-auto max-w-6xl space-y-5">
       <div className="flex flex-wrap items-end justify-between gap-3">
         <div>
-          {rid && (
+          {rid && !restaurant && (
             <button
               type="button"
               onClick={() => {

@@ -42,7 +42,14 @@ class Issue(BaseModel):
     dish_id: UUID | None = None
 
 
+class Allocation(BaseModel):
+    participant: str
+    diet: str | None
+    quantity: int
+
+
 class Line(BaseModel):
+    allocations: list[Allocation] = []
     item_id: UUID
     dish_id: UUID
     dish_name: str

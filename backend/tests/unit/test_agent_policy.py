@@ -99,3 +99,17 @@ async def test_mcp_limits():
     assert (
         answer.usage.tool_calls == 1 and "never-forward" not in answer.model_dump_json()
     )
+
+
+def test_cart_reference_confidence():
+    from app.agent.policy import cart_line
+
+    rows = [
+        {"item_id": "a", "dish_name": "Chilli Paneer"},
+        {"item_id": "b", "dish_name": "Paneer Tikka"},
+    ]
+    assert cart_line(rows, "the Chili panner", None, None) == rows[0]
+    assert cart_line(rows, "paneer", None, None) is None
+    assert cart_line(rows[:1], "noodles", None, None) is None
+    assert cart_line(rows, "it", None, "b") == rows[1]
+    assert cart_line(rows, "b", None, None) == rows[1]
