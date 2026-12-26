@@ -1,5 +1,6 @@
 import re
 from datetime import UTC, datetime, timedelta
+from decimal import Decimal
 from time import perf_counter
 from typing import TypedDict
 
@@ -362,6 +363,7 @@ class Turn:
         m.intent, m.language = i.action, i.language
         try:
             prior_eta = m.preferences.eta
+            prior_budget = m.preferences.budget
             m.preferences = policy.merge(m.preferences, i, self.text)
             if (
                 self.accepting_resume
@@ -370,6 +372,17 @@ class Turn:
                 and i.eta > (prior_eta or 0)
             ):
                 m.preferences.eta = i.eta
+            # Persist budget and ETA changes to cart
+            if m.preferences.budget != prior_budget and m.preferences.budget is not None:
+                try:
+                    await self.tools.call("view_cart", budget=str(m.preferences.budget), authorize_budget_change=True)
+                except Exception:  # noqa: BLE001
+                    pass
+            if m.preferences.eta != prior_eta and m.preferences.eta is not None:
+                try:
+                    await self.tools.call("view_cart", max_eta_minutes=m.preferences.eta)
+                except Exception:  # noqa: BLE001
+                    pass
         except ValueError:
             self.ask("What positive budget should I use?")
         return {"memory": m, "intent": i}
@@ -478,7 +491,8 @@ class Turn:
                     if err.code in {"ETA_EXCEEDED", "BUDGET_EXCEEDED"}:
                         m.search_offer = True
                     if err.code == "BUDGET_EXCEEDED":
-                        m.resume = Intent(action="search", cheaper=bool(m.results))
+                        # Don't auto-set resume to search - let user choose to increase budget
+                        pass
                     if err.code == "ETA_EXCEEDED":
                         limit = err.details.get("eta_limit_minutes")
                         m.resume = (
@@ -498,8 +512,11 @@ class Turn:
     def failure(self, err):
         if err.code == "BUDGET_EXCEEDED":
             over = err.details.get("amount_exceeded")
+            proposed = err.details.get("proposed_total")
+            required = Decimal(proposed) if proposed else (Decimal(over) if over else Decimal("0"))
             self.ask(
-                f"That would exceed your budget by ₹{over}. Would you like a cheaper option?"
+                f"That would exceed your budget by ₹{over}. "
+                f"Reply 'Keep one', 'Find cheaper', or 'Increase budget to ₹{int(required.to_integral_value())}'."
             )
             return
         if err.code == "ETA_EXCEEDED":
