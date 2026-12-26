@@ -53,3 +53,28 @@ Preview the cart and request explicit user approval before placing an order. Tot
 Public checks covered Supabase confirmation redirects, regular login and session refresh, authenticated MCP schemas and simulated ordering, replay rejection, high-value approval, group checkout, and the browser flow from streamed recommendations through simulated delivery. The browser layout passed at five viewport widths. Voice tests use simulated browser speech APIs. Physical microphone input and audible playback are unverified.
 
 Railway reported approximately 178 MB average backend memory during the initial observation window. A public readiness probe took 0.81 seconds. The trial started December 23, 2026 with $5 in credits. Its 30-day term can end around January 22, 2027, or earlier if credits run out. Availability through January 31 requires a hosting arrangement with sufficient authorized capacity.
+
+
+## MCP Evaluation Results
+
+On December 26, 2026, scenarios 16–25 ran against the deployed Railway MCP server using the official Python SDK over Streamable HTTP. Each scenario used a fresh authenticated Mumbai evaluation user and the official catalogue. Restaurant schedules were active, and the orders were simulated.
+
+| Executed | Passed | Failed | Skipped during execution | Success rate | Constraint violations detected |
+| ---: | ---: | ---: | ---: | ---: | ---: |
+| 10 | 10 | 0 | 0 | 100% (10/10) | 0 |
+
+| Scenarios | Verified coverage |
+| --- | --- |
+| 16–18 | Restaurant cuisine, maximum dish price, and mild, medium and spicy filters checked against official records |
+| 19–20 | Same-restaurant replacement retaining two portions in one cart version, then a separate quantity update from two to five |
+| 21–22 | Tracking a simulated order through valid cancellation, and newest-first order history across two populated pages and an empty third page |
+| 23–25 | ETA rejection, an explicitly authorized budget change via the cart API verified through MCP, budget rejection, and closed-restaurant rejection. Rejected additions preserved the cart. |
+
+Run from the repository root:
+
+```sh
+cd backend
+uv run --locked python evaluation/phase18.py --commerce
+```
+
+The percentage covers the ten executed commerce scenarios. Legacy scenarios 1–15 were unexecuted in this run. The 40 official LLM intent evaluations have separate metrics. Live availability can differ on later runs; the harness reports missing catalogue prerequisites, assertion failures, infrastructure errors and harness errors separately.

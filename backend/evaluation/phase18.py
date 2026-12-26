@@ -127,4 +127,288 @@ async def main():
         finally:
             await mcp.__aexit__(None,None,None); await transport.__aexit__(None,None,None); await client.aclose()
             await fs.__aexit__(None,None,None); await ft.__aexit__(None,None,None); await fclient.aclose()
-asyncio.run(main())
+
+# Each commerce case owns its user, SDK session and cart.
+from decimal import Decimal
+from jsonschema import Draft202012Validator
+
+
+class CatalogueLimit(Exception):
+    pass
+
+
+class ScenarioFailure(Exception):
+    pass
+
+
+def require(condition, reason):
+    if not condition:
+        raise ScenarioFailure(reason)
+
+
+async def commerce_case(case, http, base, source):
+    token = await http.post(
+        "/api/eval/token",
+        json={"city": "Mumbai", "diet": "nonveg", "allergens": [], "budget": 10000},
+    )
+    token.raise_for_status()
+    async with httpx.AsyncClient(
+        headers={"Authorization": "Bearer " + token.json()["token"]},
+        timeout=40,
+        trust_env=False,
+    ) as client:
+        async with (
+            streamable_http_client(base + "/mcp", http_client=client) as (
+                reader,
+                writer,
+                _,
+            ),
+            ClientSession(reader, writer) as session,
+        ):
+            await session.initialize()
+            schemas = {t.name: t for t in (await session.list_tools()).tools}
+
+            async def call(name, expected=None, **args):
+                tool = schemas[name]
+                Draft202012Validator(tool.inputSchema).validate(args)
+                result = await session.call_tool(name, args)
+                data = result.structuredContent or {}
+                if expected:
+                    require(
+                        result.isError
+                        and data.get("error", {}).get("code") == expected,
+                        f"{name}: expected {expected}",
+                    )
+                else:
+                    require(
+                        not result.isError,
+                        f"{name}: {data.get('error', {}).get('code', 'unexpected error')}",
+                    )
+                    Draft202012Validator(tool.outputSchema).validate(data)
+                return data
+
+            async def unchanged_after(dish, code, **args):
+                before = await call("view_cart")
+                await call("add_to_cart", expected=code, dish_id=dish, **args)
+                require(
+                    await call("view_cart") == before,
+                    "Rejected addition changed cart state",
+                )
+
+            async def order(dish):
+                await call("add_to_cart", dish_id=dish)
+                preview = await call("preview_order")
+                require(
+                    not preview["requires_extra_confirmation"],
+                    "Fixture must be below extra-confirmation threshold",
+                )
+                return await call(
+                    "place_order", confirmation_id=preview["confirmation_id"]
+                )
+
+            async def search(**filters):
+                return (await call("search_restaurants", limit=50, **filters))["items"]
+
+            if case == 25:
+                all_rows = await search(available_only=False)
+                closed = next((r for r in all_rows if not r["available"]), None)
+                if not closed:
+                    raise CatalogueLimit("No closed restaurant returned for this city")
+                await unchanged_after(
+                    closed["recommended_dish"]["dish_id"], "RESTAURANT_CLOSED"
+                )
+                return
+
+            rows = await search()
+            if not rows:
+                raise CatalogueLimit("No eligible open restaurant in Mumbai")
+            dish = rows[0]["recommended_dish"]
+            did = dish["dish_id"]
+            if case == 16:
+                cuisine = rows[0]["cuisines"][0]
+                hits = await search(cuisine=cuisine)
+                require(hits, "Known cuisine produced no results")
+                for r in hits:
+                    d = r["recommended_dish"]
+                    actual = source[d["dish_external_id"]]
+                    require(
+                        cuisine.casefold() == actual["cuisine"].casefold(),
+                        "Cuisine mismatch",
+                    )
+            elif case == 17:
+                cap = min(Decimal(r["recommended_dish"]["price"]) for r in rows)
+                hits = await search(max_price=str(cap))
+                require(hits, "Known affordable dish missing")
+                require(
+                    all(
+                        Decimal(
+                            source[r["recommended_dish"]["dish_external_id"]]["price"]
+                        )
+                        <= cap
+                        for r in hits
+                    ),
+                    "Maximum price violated",
+                )
+            elif case == 18:
+                for level in ("mild", "medium", "spicy"):
+                    hits = await search(spice_level=level)
+                    if not hits:
+                        raise CatalogueLimit(f"No available {level} dishes")
+                    raw = {"mild": {0, 1, 2}, "medium": {3}, "spicy": {4, 5}}[level]
+                    require(
+                        all(
+                            r["recommended_dish"]["spice"] == level
+                            and int(
+                                source[r["recommended_dish"]["dish_external_id"]][
+                                    "spice_level"
+                                ]
+                            )
+                            in raw
+                            for r in hits
+                        ),
+                        "Spice mismatch",
+                    )
+            elif case == 19:
+                for r in rows:
+                    menu = (
+                        await call(
+                            "get_menu", restaurant_id=r["restaurant_id"], limit=2
+                        )
+                    )["items"]
+                    if len(menu) == 2:
+                        break
+                else:
+                    raise CatalogueLimit("No two eligible dishes at one restaurant")
+                first, second = menu
+                cart = await call("add_to_cart", dish_id=first["dish_id"], quantity=2)
+                replaced = await call(
+                    "replace_cart_item",
+                    item_id=cart["items"][0]["item_id"],
+                    dish_id=second["dish_id"],
+                    expected_version=cart["version"],
+                )
+                require(
+                    replaced == await call("view_cart")
+                    and replaced["version"] == cart["version"] + 1
+                    and [(i["dish_id"], i["quantity"]) for i in replaced["items"]]
+                    == [(second["dish_id"], 2)],
+                    "Replacement state mismatch",
+                )
+            elif case == 20:
+                cart = await call("add_to_cart", dish_id=did, quantity=2)
+                require(cart["total_quantity"] == 2, "Initial quantity mismatch")
+                updated = await call(
+                    "update_cart_item", item_id=cart["items"][0]["item_id"], quantity=5
+                )
+                require(
+                    updated == await call("view_cart")
+                    and updated["total_quantity"] == 5
+                    and Decimal(updated["subtotal"]) == 5 * Decimal(dish["price"]),
+                    "Quantity or subtotal mismatch",
+                )
+            elif case == 21:
+                placed = await order(did)
+                oid = placed["order_id"]
+                tracked = await call("track_order", order_id=oid)
+                require(
+                    tracked["order_id"] == oid
+                    and tracked["status"] in ("PLACED", "ACCEPTED"),
+                    "Unexpected initial tracking state",
+                )
+                await call(
+                    "cancel_order", order_id=oid, reason="Evaluation lifecycle check"
+                )
+                final = await call("track_order", order_id=oid)
+                path = [e["status"] for e in final["timeline"]]
+                require(
+                    path
+                    in (["PLACED", "CANCELLED"], ["PLACED", "ACCEPTED", "CANCELLED"])
+                    and final["status"] == "CANCELLED",
+                    "Invalid lifecycle transition",
+                )
+            elif case == 22:
+                ids = [(await order(did))["order_id"] for _ in range(2)]
+                for page, expected in enumerate(([ids[1]], [ids[0]], []), 1):
+                    history = await call("get_order_history", page=page, page_size=1)
+                    require(
+                        history["total"] == 2
+                        and [x["order_id"] for x in history["items"]] == expected,
+                        "History page mismatch",
+                    )
+            elif case == 23:
+                eta = dish["eta_minutes"]
+                if eta is None or eta <= 1:
+                    raise CatalogueLimit("No measurable ETA for selected dish")
+                await unchanged_after(did, "ETA_EXCEEDED", max_eta_minutes=eta - 1)
+            elif case == 24:
+                cart = await call("add_to_cart", dish_id=did)
+                limit = Decimal(dish["price"]) + 10
+                response = await client.patch(
+                    base + "/api/cart",
+                    json={
+                        "budget": str(limit),
+                        "authorize_budget_change": True,
+                        "expected_version": cart["version"],
+                    },
+                )
+                response.raise_for_status()
+                updated = await call("view_cart")
+                require(
+                    updated == response.json()
+                    and Decimal(updated["active_budget"]) == limit
+                    and updated["items"] == cart["items"],
+                    "Budget change not persisted",
+                )
+                await unchanged_after(did, "BUDGET_EXCEEDED")
+
+
+async def commerce(base):
+    restaurants = {
+        r["id"]: r for r in json.loads((SOURCE / "restaurants.json").read_text("utf8"))
+    }
+    source = {
+        d["id"]: {**d, "cuisine": restaurants[d["restaurant_id"]]["cuisine"]}
+        for d in json.loads((SOURCE / "dishes.json").read_text("utf8"))
+    }
+    results = []
+    async with httpx.AsyncClient(base_url=base, timeout=40, trust_env=False) as http:
+        for case in range(16, 26):
+            try:
+                await commerce_case(case, http, base, source)
+                status, reason = "PASS", ""
+            except Exception as exc:
+                while isinstance(exc, BaseExceptionGroup) and len(exc.exceptions) == 1:
+                    exc = exc.exceptions[0]
+                if isinstance(exc, CatalogueLimit):
+                    status, reason = "SKIP", str(exc)
+                elif isinstance(exc, ScenarioFailure):
+                    status, reason = "FAIL", str(exc)
+                elif isinstance(exc, httpx.HTTPError):
+                    status, reason = "INFRASTRUCTURE", type(exc).__name__
+                else:
+                    status, reason = "HARNESS", type(exc).__name__
+            results.append(status)
+            print(case, status, reason, flush=True)
+    print(
+        {
+            s: results.count(s)
+            for s in ("PASS", "FAIL", "SKIP", "INFRASTRUCTURE", "HARNESS")
+        }
+    )
+    return any(s not in ("PASS", "SKIP") for s in results)
+
+
+if __name__ == "__main__":
+    import argparse
+
+    parser = argparse.ArgumentParser()
+    parser.add_argument(
+        "--commerce", action="store_true", help="Run isolated scenarios 16–25"
+    )
+    parser.add_argument(
+        "--base-url", default=BASE, help="Service for commerce scenarios"
+    )
+    args = parser.parse_args()
+    if not args.commerce:
+        asyncio.run(main())
+    raise SystemExit(asyncio.run(commerce(args.base_url.rstrip("/"))))
