@@ -35,5 +35,8 @@ data/raw/*
 !data/raw/.gitkeep
 twiggy_genie_v1/
 
+# Documentation
+Twiggy-Genie-Walkthrough.pdf
+
 .vercel
 .env*
