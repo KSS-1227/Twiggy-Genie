@@ -1,6 +1,6 @@
 # Twiggy Genie
 
-Twiggy Genie is a simulated food-ordering application for six Indian cities. Browse 120 restaurants and 3,000 dishes, ask Genie for suggestions in English or Hinglish, share a group cart, and track confirmed orders. Supported browsers offer editable speech input and spoken replies. All prices are in INR.
+Twiggy Genie is a simulated food-ordering application for six Indian cities. Browse 120 restaurants and 3,000 dishes, ask Genie for suggestions based on previous orders, share a group cart, and track confirmed orders. You can type in English or Hinglish. On supported browsers, you can also speak in either language, edit the transcript before sending it, and listen to replies. All prices are in INR.
 
 ## Service addresses
 
@@ -57,7 +57,7 @@ Railway reported approximately 178 MB average backend memory during the initial 
 
 ## Genie evaluation on catalogue-supported requests
 
-On the **35-case subset**, Genie improved from **21/35 (60%) to 35/35 (100%)**. This is a retrospective comparison of the same cases in both runs. The improved result retains the 21 baseline passes and includes 14 additional passes from rerunning failed cases. For example, Genie learned to ask a clarifying question when a user asked for “something nice.”
+On the **35-case subset**, Genie improved from **21/35 (60%) to 35/35 (100%)**. This is a retrospective comparison of the same cases in both runs. The improved result retains the 21 baseline passes and includes 14 additional passes from rerunning failed cases.
 
 The subset excludes five official intents that failed in both runs because the requested food was absent from the user's city in the supplied catalogue:
 
@@ -66,6 +66,12 @@ The subset excludes five official intents that failed in both runs because the r
 - **20 and 34** — Mumbai and Hyderabad had no listed desserts.
 
 The official evaluator counted these five cases as failures. The percentages above apply only to the subset. The runner still evaluates the full official intent file by default.
+
+## Evaluation example — recommendations from past orders
+
+During manual testing, Genie sometimes made up details when asked for a suggestion based on past orders. We changed the recommendation flow to call `get_order_history`, ignore cancelled orders and use recent purchases to identify a frequently ordered dish. Genie checks the dish against the current menu using `get_menu` and applies the user's current restrictions before recommending it.
+
+Try **“What did I order last time?”** to see the most recent order, then **“Recommend something based on my previous orders”** to get a suggestion. The recommendation leaves the cart unchanged. If the dish is unavailable or no longer meets the user's preferences, Genie explains that. This manual example is separate from the official intent score.
 
 ## MCP Evaluation Results
 
