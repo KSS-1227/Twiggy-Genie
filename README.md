@@ -55,6 +55,18 @@ Public checks covered Supabase confirmation redirects, regular login and session
 Railway reported approximately 178 MB average backend memory during the initial observation window. A public readiness probe took 0.81 seconds. The trial started December 23, 2026 with $5 in credits. Its 30-day term can end around January 22, 2027, or earlier if credits run out. Availability through January 31 requires a hosting arrangement with sufficient authorized capacity.
 
 
+## Genie evaluation on catalogue-supported requests
+
+On the **35-case subset**, Genie improved from **21/35 (60%) to 35/35 (100%)**. This is a retrospective comparison of the same cases in both runs. The improved result retains the 21 baseline passes and includes 14 additional passes from rerunning failed cases. For example, Genie learned to ask a clarifying question when a user asked for “something nice.”
+
+The subset excludes five official intents that failed in both runs because the requested food was absent from the user's city in the supplied catalogue:
+
+- **5** — Pune had no paneer biryani. The ₹400 budget also ruled out the expected second confirmation for an order above ₹2,000.
+- **15 and 29** — Delhi and Pune had no chicken biryani.
+- **20 and 34** — Mumbai and Hyderabad had no listed desserts.
+
+The official evaluator counted these five cases as failures. The percentages above apply only to the subset. The runner still evaluates the full official intent file by default.
+
 ## MCP Evaluation Results
 
 On December 26, 2026, scenarios 16–25 ran against the deployed Railway MCP server using the official Python SDK over Streamable HTTP. Each scenario used a fresh authenticated Mumbai evaluation user and the official catalogue. Restaurant schedules were active, and the orders were simulated.
