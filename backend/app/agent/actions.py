@@ -564,6 +564,8 @@ async def change(turn, m, i):
 async def execute(turn, m, i):
     if i.action in ("search", "menu"):
         if await discover(turn, m, i):
+            if turn.choosing_cuisine_dish:
+                return offer_dishes(turn, m, Intent(action="add", language=i.language))
             recommend(turn, m)
     elif i.action == "cart":
         data = await cart_view(turn, m)

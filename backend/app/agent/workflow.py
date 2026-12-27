@@ -16,7 +16,7 @@ from app.agent.provider import ModelFailure, sanitize
 from app.agent.transport import ToolFailure, Tools
 from app.agent.types import Answer, Intent, Memory
 from app.core.money import to_rupees
-from app.models import Cart, Message, Profile
+from app.models import Cart, Message, Profile, Restaurant
 from app.schemas.cart import Constraints
 from app.services.cart import cart_operation
 from app.services.cart_rules import CartError
@@ -27,6 +27,29 @@ class State(TypedDict, total=False):
     memory: Memory
     intent: Intent
     route: str
+
+
+async def cuisine_add(db, text):
+    match = re.fullmatch(
+        r"(?:please )?(?:add (.+?)|(.+?) add (?:kro|karo|kar do|kar de))(?: please)?",
+        text,
+    )
+    if not match:
+        return None
+    term = re.sub(r" (?:dishes|food|khana|cuisine)$", "", match[1] or match[2])
+    cuisines = (
+        select(func.unnest(Restaurant.cuisines).label("name"))
+        .where(Restaurant.retired_at.is_(None))
+        .subquery()
+    )
+    name = await db.scalar(
+        select(cuisines.c.name).where(func.lower(cuisines.c.name) == term).limit(1)
+    )
+    if name:
+        return Intent(
+            action="search", cuisine=name, language="hinglish" if match[2] else "en"
+        )
+    return None
 
 
 def literal(text):
@@ -123,6 +146,7 @@ class Turn:
         self.answer = Answer(conversation_id=row.id, message="")
         self.tools = Tools(self.settings, bearer, key, self.answer)
         self.resuming = False
+        self.choosing_cuisine_dish = False
         self.selected_proposed_dish = False
         self.accepting_resume = False
         self.edit = False
@@ -322,7 +346,12 @@ class Turn:
                 Intent(action="search")
                 if self.text.rstrip("?") in REQUESTS
                 else literal(self.text)
-            ) or await self.model(self.settings, self.raw, m, self.answer.usage)
+            )
+            if i is None:
+                i = await cuisine_add(self.db, self.text)
+                self.choosing_cuisine_dish = i is not None
+            if i is None:
+                i = await self.model(self.settings, self.raw, m, self.answer.usage)
             i = policy.parse_literals(self.text, Intent.model_validate(i))
             # A dish request without a cart command is discovery, even for groups.
             if i.action == "add" and not policy.permitted("add", self.text) and i.query:
