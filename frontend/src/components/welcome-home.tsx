@@ -2,6 +2,7 @@ import Image from "next/image";
 import {
   ArrowUpRight,
   Clock3,
+  CloudSun,
   Flame,
   History,
   MapPin,
@@ -154,9 +155,14 @@ export function WelcomeHome({
           <h2 className="text-base font-extrabold text-[#1e1916]">
             Quick suggestions
           </h2>
-          <span className="text-xs font-medium text-[#756a62]">
-            Tap to ask Genie
-          </span>
+          <button
+            type="button"
+            disabled={busy}
+            onClick={() => onChat("Food for today's weather")}
+            className="inline-flex items-center gap-1.5 rounded-full border border-[#f2cab6] bg-[#fdf0e8] px-3 py-2 text-xs font-bold text-[#9e3009] hover:bg-[#fae2d2] disabled:opacity-50"
+          >
+            <CloudSun size={16} /> Food for today’s weather
+          </button>
         </div>
 
         <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">

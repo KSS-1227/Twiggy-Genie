@@ -5,6 +5,7 @@ from app.agent.actions import filters, recommend
 from app.agent.checkout import preview
 from app.agent.policy import compatible
 from app.agent.transport import public
+from app.agent.weather import suggestions
 
 IST = timezone(timedelta(hours=5, minutes=30))
 REQUESTS = {
@@ -13,6 +14,11 @@ REQUESTS = {
     "what did i order last time": "last",
     "recommend something based on my previous orders": "recommend",
     "find food for this time of day": "time",
+    "food for today's weather": "weather",
+    "suggest food based on the weather": "weather",
+    "what should i eat in this weather": "weather",
+    "mausam ke hisaab se kuch suggest karo": "weather",
+    "aaj ke mausam mein kya khau": "weather",
 }
 
 
@@ -29,8 +35,15 @@ def meal_queries(hour):
 async def recall(turn, m, mode):
     args = filters(m.preferences)
     now = turn.arrived.astimezone(IST)
-    if mode == "time":
-        for query in meal_queries(now.hour):
+    if mode in ("time", "weather"):
+        intro, queries = "", meal_queries(now.hour)
+        if mode == "weather":
+            intro, queries = await suggestions(turn)
+            queries = (*queries, None)
+            m.offset = 0
+            m.selected = m.menu_id = None
+            m.preferences.query = m.preferences.restaurant = None
+        for query in queries:
             result = await turn.tools.call(
                 "search_restaurants", query=query, limit=3, **args
             )
@@ -38,9 +51,25 @@ async def recall(turn, m, mode):
                 public(r["recommended_dish"])
                 for r in result["items"]
                 if compatible(r["recommended_dish"], m.preferences)
+                and (
+                    mode != "weather"
+                    or not query
+                    or query in r["recommended_dish"]["dish_name"].lower()
+                )
             ]
             if m.results:
-                return recommend(turn, m)
+                if mode == "weather":
+                    m.preferences.query = query
+                recommend(turn, m)
+                if intro:
+                    if query is None:
+                        intro += " Here are regular suggestions matching your filters."
+                    turn.answer.message = intro + "\n" + turn.answer.message
+                return
+        if mode == "weather":
+            return turn.say(
+                "TEXT", intro + " No available dishes matched your filters."
+            )
         return turn.say(
             "TEXT", "I couldn’t find an available match for this time of day."
         )
